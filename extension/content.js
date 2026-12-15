@@ -15,11 +15,16 @@
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `<style>
     :host{all:initial}
-    .card{position:fixed;z-index:2147483000;width:260px;font:12.5px/1.35 ui-sans-serif,system-ui,sans-serif;color:#2b2615;
+    .card{position:fixed;z-index:2147483000;width:260px;box-sizing:border-box;display:flex;flex-direction:column;min-width:180px;min-height:90px;font:12.5px/1.35 ui-sans-serif,system-ui,sans-serif;color:#2b2615;
       background:#fff6c7;border:1px solid #e9d77a;border-radius:10px;box-shadow:0 6px 22px rgba(0,0,0,.18);overflow:hidden}
     .head{display:flex;align-items:center;gap:6px;padding:6px 8px;background:#fde98a;cursor:move;user-select:none;font-weight:600}
     .head .t{flex:1}.head button{all:unset;cursor:pointer;padding:0 4px;opacity:.7}.head button:hover{opacity:1}
-    ul{list-style:none;margin:0;padding:4px 0;max-height:46vh;overflow:auto}
+    ul{list-style:none;margin:0;padding:4px 0;max-height:46vh;overflow:auto;flex:1}
+    .card.sized ul{max-height:none}.card.sized .empty{flex:1}
+    .rz{position:absolute;z-index:2}.rz.l,.rz.r{top:0;bottom:0;width:6px;cursor:ew-resize}.rz.l{left:0}.rz.r{right:0}
+    .rz.t,.rz.b{left:0;right:0;height:6px;cursor:ns-resize}.rz.t{top:0}.rz.b{bottom:0}
+    .rz.tl,.rz.tr,.rz.bl,.rz.br{width:14px;height:14px;z-index:3}.rz.tl{top:0;left:0;cursor:nwse-resize}.rz.br{bottom:0;right:0;cursor:nwse-resize}
+    .rz.tr{top:0;right:0;cursor:nesw-resize}.rz.bl{bottom:0;left:0;cursor:nesw-resize}
     li{display:flex;gap:6px;align-items:flex-start;padding:5px 8px;border-bottom:1px dashed #ead98f}
     li:last-child{border-bottom:0}
     .txt{flex:1;white-space:pre-wrap;word-break:break-word;cursor:text}
@@ -33,12 +38,15 @@
       border-radius:999px;padding:4px 10px;cursor:pointer;box-shadow:0 3px 12px rgba(0,0,0,.18)}
   </style><div class="wrap"></div>`;
   const wrap = root.querySelector('.wrap');
-  let pos = { right: 18, top: 70 };
+  let pos = { right: 18, top: 70 }, busy = false;
   chrome.storage.local.get(['pos', 'open'], (v) => { if (v.pos) pos = v.pos; if (v.open === false) open = false; draw(); });
 
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const when = (iso) => { const d = new Date(iso); return d.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
-  const place = (el) => { el.style.top = pos.top + 'px'; el.style.right = pos.right + 'px'; };
+  const place = (el) => {
+    el.style.top = pos.top + 'px'; el.style.right = pos.right + 'px';
+    if (el.classList.contains('card') && pos.w) { el.style.width = pos.w + 'px'; el.style.height = pos.h + 'px'; el.classList.add('sized'); }
+  };
 
   function draw() {
     if (!sid) { host.remove(); return; }
@@ -48,15 +56,17 @@
       const p = wrap.firstChild; place(p); p.onclick = () => { open = true; chrome.storage.local.set({ open }); draw(); };
       return;
     }
-    if (editing) return; // never redraw under the person's typing
+    if (editing || busy) return; // never redraw under the person's typing, dragging or resizing
     wrap.innerHTML = `<div class="card"><div class="head"><span class="t">📌 Notes</span><button class="min" title="Minimize">–</button></div>
       ${err ? `<div class="err">${esc(err)}</div>` : ''}
       ${notes.length ? `<ul>${notes.map((n) => `<li data-id="${n.id}"><span class="txt" title="Click to edit">${esc(n.text)}<span class="meta">${n.by === 'claude' ? 'Claude' : 'you'} · ${when(n.at)}</span></span><button class="x" title="Close this note">✕</button></li>`).join('')}</ul>`
         : (err ? '' : loaded ? '<div class="empty">No notes in this session.</div>' : '<div class="empty">Loading…</div>')}
-      <div class="add"><input placeholder="Add a note…" maxlength="500"></div></div>`;
+      <div class="add"><input placeholder="Add a note…" maxlength="500"></div>
+      ${['l', 'r', 't', 'b', 'tl', 'tr', 'bl', 'br'].map((d) => `<div class="rz ${d}" data-d="${d}"></div>`).join('')}</div>`;
     const card = wrap.firstChild; place(card);
     card.querySelector('.min').onclick = () => { open = false; chrome.storage.local.set({ open }); draw(); };
     drag(card, card.querySelector('.head'));
+    card.querySelectorAll('.rz').forEach((h) => resize(card, h, h.dataset.d));
     card.querySelectorAll('li').forEach((li) => {
       const id = li.dataset.id, n = notes.find((x) => x.id === id), txt = li.querySelector('.txt');
       li.querySelector('.x').onclick = async () => { notes = notes.filter((x) => x.id !== id); draw(); await call(`/s/${sid}/notes/${id}?by=person`, 'DELETE'); refresh(); };
@@ -87,9 +97,31 @@
   function drag(card, handle) {
     handle.onmousedown = (e) => {
       if (e.target.tagName === 'BUTTON') return;
-      const sx = e.clientX, sy = e.clientY, start = { ...pos };
-      const move = (m) => { pos = { right: Math.max(0, start.right - (m.clientX - sx)), top: Math.max(0, start.top + (m.clientY - sy)) }; place(card); };
-      const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); chrome.storage.local.set({ pos }); };
+      const sx = e.clientX, sy = e.clientY, start = { ...pos }; busy = true;
+      const move = (m) => { pos = { ...pos, right: Math.max(0, start.right - (m.clientX - sx)), top: Math.max(0, start.top + (m.clientY - sy)) }; place(card); };
+      const up = () => { busy = false; removeEventListener('mousemove', move); removeEventListener('mouseup', up); chrome.storage.local.set({ pos }); };
+      addEventListener('mousemove', move); addEventListener('mouseup', up);
+    };
+  }
+
+  // drag any edge or corner; the card is anchored by its right side and its top
+  function resize(card, handle, d) {
+    handle.onmousedown = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const r = card.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, start = { ...pos, w: r.width, h: r.height }; busy = true;
+      const move = (m) => {
+        const dx = m.clientX - sx, dy = m.clientY - sy, p = { ...start };
+        if (d.includes('l')) p.w = start.w - dx;
+        if (d.includes('r')) { p.w = start.w + dx; p.right = start.right - dx; }
+        if (d.includes('b')) p.h = start.h + dy;
+        if (d.includes('t')) { p.h = start.h - dy; p.top = start.top + dy; }
+        p.w = Math.min(Math.max(180, p.w), innerWidth - 10); p.h = Math.min(Math.max(90, p.h), innerHeight - 10);
+        if (d.includes('r')) p.right = start.right + start.w - p.w;
+        if (d.includes('t')) p.top = start.top + start.h - p.h;
+        p.right = Math.max(0, p.right); p.top = Math.max(0, p.top);
+        pos = p; place(card);
+      };
+      const up = () => { busy = false; removeEventListener('mousemove', move); removeEventListener('mouseup', up); chrome.storage.local.set({ pos }); };
       addEventListener('mousemove', move); addEventListener('mouseup', up);
     };
   }

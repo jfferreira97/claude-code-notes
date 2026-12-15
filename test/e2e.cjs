@@ -38,6 +38,18 @@ const ok = (cond, what) => { console.log((cond ? 'ok   ' : 'FAIL ') + what); if 
     ok((await api('/notes')).some((n) => n.text === 'ask about the banner' && n.by === 'person'), 'the person adds a note');
 
     await page.screenshot({ path: path.join(__dirname, '..', 'docs', 'screenshot.png') });
+    // resize from the left edge and the bottom-right corner
+    const b0 = await card.boundingBox();
+    await page.mouse.move(b0.x + 2, b0.y + b0.height / 2); await page.mouse.down(); await page.mouse.move(b0.x - 98, b0.y + b0.height / 2, { steps: 5 }); await page.mouse.up();
+    const b1 = await card.boundingBox();
+    await page.mouse.move(b1.x + b1.width - 5, b1.y + b1.height - 5); await page.mouse.down(); await page.mouse.move(b1.x + b1.width + 10, b1.y + b1.height + 115, { steps: 5 }); await page.mouse.up();
+    const b2 = await card.boundingBox();
+    ok(Math.round(b1.width - b0.width) === 100 && Math.round(b1.x + b1.width) === Math.round(b0.x + b0.width), 'resizes from the left edge (right side stays)');
+    ok(Math.round(b2.width - b1.width) === 15 && Math.round(b2.height - b1.height) === 120 && Math.round(b2.x) === Math.round(b1.x), 'resizes from a corner (left side stays)');
+    await page.waitForTimeout(4500); // a refresh redraws the card: the size stays
+    const b3 = await card.boundingBox();
+    ok(Math.round(b3.width) === Math.round(b2.width) && Math.round(b3.height) === Math.round(b2.height), 'keeps its size across a refresh');
+
     await card.locator(`li[data-id="${note.id}"] .x`).click();
     await page.waitForTimeout(800);
     ok(!(await api('/notes')).some((n) => n.id === note.id), 'the person closes a note');
