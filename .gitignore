@@ -1,3 +1,4 @@
 data/
 node_modules/
 .claude-plugin/types/
+extension/config.json

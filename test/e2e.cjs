@@ -18,7 +18,7 @@ const ok = (cond, what) => { console.log((cond ? 'ok   ' : 'FAIL ') + what); if 
   const ctx = await chromium.launchPersistentContext(dir, { executablePath: process.env.CHROME || 'C:/apps/chrome-for-testing/chrome-win64/chrome.exe', headless: true, ignoreDefaultArgs: ['--disable-extensions'], args: ['--disable-features=DisableLoadExtensionCommandLineSwitch', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`] });
   try {
     let [sw] = ctx.serviceWorkers(); if (!sw) sw = await ctx.waitForEvent('serviceworker');
-    await sw.evaluate((s) => chrome.storage.sync.set({ server: s }), SERVER);
+    if (!process.env.USE_CONFIG) await sw.evaluate((s) => chrome.storage.sync.set({ server: s }), SERVER);
     // a stand-in for the claude.ai session page: the content script only needs the URL
     await ctx.route('https://claude.ai/**', (r) => r.fulfill({ contentType: 'text/html', body: '<html><body style="background:#262624;height:100vh"><h3 style="color:#ccc">claude.ai stand-in</h3></body></html>' }));
     const note = await api('/notes', 'POST', { text: 'in 2 days: decide on the VIP alerts', by: 'claude' });

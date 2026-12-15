@@ -1,7 +1,9 @@
 // All calls to the notes server go through here: a page on https://claude.ai may not fetch an http server itself.
 chrome.runtime.onMessage.addListener((msg, _from, reply) => {
   (async () => {
-    const { server = '', token = '' } = await chrome.storage.sync.get(['server', 'token']);
+    let { server = '', token = '' } = await chrome.storage.sync.get(['server', 'token']);
+    // zero setup: config.json beside the extension (not in git) names your server, used until you set another
+    if (!server) { try { const c = await (await fetch(chrome.runtime.getURL('config.json'))).json(); server = c.server || ''; token = token || c.token || ''; } catch { /* no config.json */ } }
     if (!server) return reply({ error: 'no-server' });
     try {
       const r = await fetch(server.replace(/\/+$/, '') + msg.path, {
