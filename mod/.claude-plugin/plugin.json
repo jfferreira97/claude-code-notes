@@ -1,0 +1,1 @@
+{ "name": "session-notes", "version": "0.1.0", "description": "Sticky notes pinned to a Claude Code session: Claude adds them, you see them on the session's claude.ai page, and Claude hears when you close or edit one.", "types": "./types/index.d.ts", "license": "MIT" }
