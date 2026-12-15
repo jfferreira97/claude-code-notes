@@ -50,9 +50,19 @@ const ok = (cond, what) => { console.log((cond ? 'ok   ' : 'FAIL ') + what); if 
     const b3 = await card.boundingBox();
     ok(Math.round(b3.width) === Math.round(b2.width) && Math.round(b3.height) === Math.round(b2.height), 'keeps its size across a refresh');
 
-    await card.locator(`li[data-id="${note.id}"] .x`).click();
-    await page.waitForTimeout(800);
-    ok(!(await api('/notes')).some((n) => n.id === note.id), 'the person closes a note');
+    const row = card.locator(`li[data-id="${note.id}"]`);
+    const onServer = async () => (await api('/notes')).some((n) => n.id === note.id);
+    await row.locator('.x').click();
+    ok(await row.getByText('Close?').isVisible(), 'closing asks first');
+    await row.locator('.no').click();
+    ok(await row.locator('.x').isVisible() && await onServer(), 'No keeps the note');
+    await row.locator('.x').click(); await row.locator('.yes').click();
+    ok(!(await row.count()) && await card.locator('.undo').isVisible() && await onServer(), 'Yes hides it with an Undo, the server still has it');
+    await card.locator('.undo button').click();
+    ok(await row.isVisible() && await onServer(), 'Undo brings it back');
+    await row.locator('.x').click(); await row.locator('.yes').click();
+    await page.waitForTimeout(7000);
+    ok(!(await onServer()) && !(await card.locator('.undo').count()), 'the person closes a note (after the undo time)');
 
     const ev = (await api('/events?after=0')).events.map((e) => e.kind).join(',');
     ok(ev === 'edited,added,closed', 'Claude is told: ' + ev);

@@ -31,6 +31,11 @@
     .txt[contenteditable]{outline:1px solid #d1b93c;background:#fffbe3;border-radius:3px;padding:1px 2px}
     .meta{display:block;font-size:10.5px;opacity:.55;margin-top:2px}
     .x{all:unset;cursor:pointer;opacity:.45;padding:0 2px;font-size:13px}.x:hover{opacity:1;color:#b3261e}
+    .ask{display:flex;gap:6px;align-items:center;font-size:11.5px;white-space:nowrap}
+    .ask button,.undo button{all:unset;cursor:pointer;padding:1px 7px;border-radius:5px;font-weight:600}
+    .ask .yes{background:#b3261e;color:#fff}.ask .no{background:#efe0a0}
+    .undo{display:flex;align-items:center;gap:8px;padding:5px 8px;background:#2b2615;color:#fff6c7;font-size:11.5px}
+    .undo span{flex:1}.undo button{background:#fde98a;color:#2b2615}
     .add{display:flex;border-top:1px solid #ead98f}
     .add input{all:unset;flex:1;padding:6px 8px;font:inherit}.add input::placeholder{color:#a3955a}
     .empty,.err{padding:6px 8px;opacity:.6}.err{color:#b3261e;opacity:.9}
@@ -38,7 +43,10 @@
       border-radius:999px;padding:4px 10px;cursor:pointer;box-shadow:0 3px 12px rgba(0,0,0,.18)}
   </style><div class="wrap"></div>`;
   const wrap = root.querySelector('.wrap');
-  let pos = { right: 18, top: 70 }, busy = false;
+  let pos = { right: 18, top: 70 }, busy = false, asking = null;
+  const UNDO_MS = 6000;
+  const closing = new Map(); // id -> { note, timer }: closed on the page, not yet on the server
+  const shown = () => notes.filter((n) => !closing.has(n.id));
   chrome.storage.local.get(['pos', 'open'], (v) => { if (v.pos) pos = v.pos; if (v.open === false) open = false; draw(); });
 
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -52,15 +60,18 @@
     if (!sid) { host.remove(); return; }
     if (!host.isConnected) document.documentElement.appendChild(host);
     if (!open) {
-      wrap.innerHTML = `<div class="pill" title="Claude Code Notes">📌 ${notes.length}</div>`;
+      wrap.innerHTML = `<div class="pill" title="Claude Code Notes">📌 ${shown().length}</div>`;
       const p = wrap.firstChild; place(p); p.onclick = () => { open = true; chrome.storage.local.set({ open }); draw(); };
       return;
     }
     if (editing || busy) return; // never redraw under the person's typing, dragging or resizing
     wrap.innerHTML = `<div class="card"><div class="head"><span class="t">📌 Notes</span><button class="min" title="Minimize">–</button></div>
       ${err ? `<div class="err">${esc(err)}</div>` : ''}
-      ${notes.length ? `<ul>${notes.map((n) => `<li data-id="${n.id}"><span class="txt" title="Click to edit">${esc(n.text)}<span class="meta">${n.by === 'claude' ? 'Claude' : 'you'} · ${when(n.at)}</span></span><button class="x" title="Close this note">✕</button></li>`).join('')}</ul>`
+      ${shown().length ? `<ul>${shown().map((n) => `<li data-id="${n.id}"><span class="txt" title="Click to edit">${esc(n.text)}<span class="meta">${n.by === 'claude' ? 'Claude' : 'you'} · ${when(n.at)}</span></span>${asking === n.id
+        ? '<span class="ask">Close? <button class="yes">Yes</button><button class="no">No</button></span>'
+        : '<button class="x" title="Close this note">✕</button>'}</li>`).join('')}</ul>`
         : (err ? '' : loaded ? '<div class="empty">No notes in this session.</div>' : '<div class="empty">Loading…</div>')}
+      ${[...closing.values()].map((c) => `<div class="undo" data-id="${c.note.id}"><span>Closed: ${esc(c.note.text.slice(0, 40))}${c.note.text.length > 40 ? '…' : ''}</span><button>Undo</button></div>`).join('')}
       <div class="add"><input placeholder="Add a note…" maxlength="500"></div>
       ${['l', 'r', 't', 'b', 'tl', 'tr', 'bl', 'br'].map((d) => `<div class="rz ${d}" data-d="${d}"></div>`).join('')}</div>`;
     const card = wrap.firstChild; place(card);
@@ -69,7 +80,15 @@
     card.querySelectorAll('.rz').forEach((h) => resize(card, h, h.dataset.d));
     card.querySelectorAll('li').forEach((li) => {
       const id = li.dataset.id, n = notes.find((x) => x.id === id), txt = li.querySelector('.txt');
-      li.querySelector('.x').onclick = async () => { notes = notes.filter((x) => x.id !== id); draw(); await call(`/s/${sid}/notes/${id}?by=person`, 'DELETE'); refresh(); };
+      const x = li.querySelector('.x'); if (x) x.onclick = () => { asking = id; draw(); };
+      const no = li.querySelector('.no'); if (no) no.onclick = () => { asking = null; draw(); };
+      const yes = li.querySelector('.yes');
+      if (yes) yes.onclick = () => {
+        asking = null;
+        const s = sid;
+        const timer = setTimeout(async () => { closing.delete(id); await call(`/s/${s}/notes/${id}?by=person`, 'DELETE'); refresh(); }, UNDO_MS);
+        closing.set(id, { note: n, timer }); draw();
+      };
       txt.onclick = () => {
         if (editing) return;
         editing = id; txt.textContent = n.text; txt.contentEditable = 'plaintext-only'; txt.focus();
@@ -83,6 +102,9 @@
         txt.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(true); } if (e.key === 'Escape') done(false); };
         txt.onblur = () => done(true);
       };
+    });
+    card.querySelectorAll('.undo').forEach((u) => {
+      u.querySelector('button').onclick = () => { const c = closing.get(u.dataset.id); if (c) { clearTimeout(c.timer); closing.delete(u.dataset.id); } draw(); };
     });
     const input = card.querySelector('.add input');
     input.onkeydown = async (e) => {
@@ -140,7 +162,7 @@
     const m = location.pathname.match(/\/code\/(session_[A-Za-z0-9]+)/);
     const next = m ? m[1] : null;
     if (next === sid) return;
-    sid = next; notes = []; err = ''; editing = null; loaded = false;
+    sid = next; notes = []; err = ''; editing = null; loaded = false; asking = null; closing.clear();
     clearInterval(timer);
     if (sid) { refresh(); timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS); } else draw();
   }
