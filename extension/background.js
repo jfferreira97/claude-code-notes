@@ -10,9 +10,10 @@ chrome.runtime.onMessage.addListener((msg, _from, reply) => {
         method: msg.method || 'GET',
         headers: { 'content-type': 'application/json', ...(token ? { 'x-notes-token': token } : {}) },
         body: msg.body ? JSON.stringify(msg.body) : undefined,
+        signal: AbortSignal.timeout(8000), // a server that does not answer shows as an error, not as an empty card
       });
       reply(r.ok ? { data: await r.json() } : { error: 'http ' + r.status });
-    } catch (e) { reply({ error: String(e.message || e) }); }
+    } catch (e) { reply({ error: (e.name === 'TimeoutError' ? 'no answer from ' + server + ' (is Tailscale on?)' : String(e.message || e)) }); }
   })();
   return true;
 });

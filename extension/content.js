@@ -2,7 +2,7 @@
 // The notes belong to that session. Closing or editing one is logged by the server, and the session's mod tells Claude.
 (() => {
   const POLL_MS = 4000;
-  let sid = null, notes = [], open = true, err = '', editing = null, timer = null;
+  let sid = null, notes = [], open = true, err = '', editing = null, timer = null, loaded = false;
 
   const call = (path, method, body) => new Promise((ok) => {
     try { chrome.runtime.sendMessage({ path, method, body }, (r) => ok(r || { error: chrome.runtime.lastError?.message || 'no answer' })); }
@@ -52,7 +52,7 @@
     wrap.innerHTML = `<div class="card"><div class="head"><span class="t">📌 Notes</span><button class="min" title="Minimize">–</button></div>
       ${err ? `<div class="err">${esc(err)}</div>` : ''}
       ${notes.length ? `<ul>${notes.map((n) => `<li data-id="${n.id}"><span class="txt" title="Click to edit">${esc(n.text)}<span class="meta">${n.by === 'claude' ? 'Claude' : 'you'} · ${when(n.at)}</span></span><button class="x" title="Close this note">✕</button></li>`).join('')}</ul>`
-        : (err ? '' : '<div class="empty">No notes in this session.</div>')}
+        : (err ? '' : loaded ? '<div class="empty">No notes in this session.</div>' : '<div class="empty">Loading…</div>')}
       <div class="add"><input placeholder="Add a note…" maxlength="500"></div></div>`;
     const card = wrap.firstChild; place(card);
     card.querySelector('.min').onclick = () => { open = false; chrome.storage.local.set({ open }); draw(); };
@@ -99,6 +99,7 @@
     const r = await call(`/s/${sid}/notes`);
     if (r.error) err = r.error === 'no-server' ? 'Set the notes server: click the extension icon.' : 'Notes server: ' + r.error;
     else { err = ''; notes = r.data; }
+    loaded = true;
     draw();
   }
 
@@ -107,7 +108,7 @@
     const m = location.pathname.match(/\/code\/(session_[A-Za-z0-9]+)/);
     const next = m ? m[1] : null;
     if (next === sid) return;
-    sid = next; notes = []; err = ''; editing = null;
+    sid = next; notes = []; err = ''; editing = null; loaded = false;
     clearInterval(timer);
     if (sid) { refresh(); timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS); } else draw();
   }

@@ -48,6 +48,7 @@ createServer(async (req, res) => {
   if (TOKEN && req.headers['x-notes-token'] !== TOKEN) return send(res, 401, { error: 'token' });
   const url = new URL(req.url, 'http://x');
   const [, s, sid, what, id] = url.pathname.split('/');
+  if (!process.env.NOTES_QUIET) console.log(new Date().toISOString(), req.method, url.pathname);
   if (url.pathname === '/health') return send(res, 200, { ok: true });
   if (s !== 's' || !SID.test(sid || '')) return send(res, 404, { error: 'not found' });
   const notes = load(sid);
