@@ -45,7 +45,7 @@
     .add .mic{all:unset;cursor:pointer;padding:4px 4px 0;opacity:.55;font-size:13px}.add .mic:hover{opacity:1}
     .add .mic.on{opacity:1;animation:rec 1s infinite}@keyframes rec{50%{opacity:.35}}
     .add .lang{all:unset;cursor:pointer;font:600 9.5px ui-monospace,monospace;opacity:.5;padding:7px 8px 0 0}.add .lang:hover{opacity:1}
-    .nid{cursor:copy;text-decoration:underline dotted}.nid:hover{opacity:1}
+    .nid{cursor:text;user-select:all;-webkit-user-select:all}.nid.ok{opacity:1;font-weight:600}
     .empty,.err{padding:6px 8px;opacity:.6}.err{color:#b3261e;opacity:.9}
     .pill{position:fixed;z-index:2147483000;font:600 12px system-ui;background:#fde98a;color:#2b2615;border:1px solid #e9d77a;
       border-radius:999px;padding:4px 10px;cursor:pointer;box-shadow:0 3px 12px rgba(0,0,0,.18)}
@@ -103,7 +103,7 @@
     if (editing || busy || typing) return; // never redraw under the person's typing, dragging or resizing
     const html = `<div class="card"><div class="head"><span class="t">📌 Notes</span><button class="min" title="Minimize">–</button></div>
       ${err ? `<div class="err">${esc(err)}</div>` : ''}
-      ${shown().length ? `<ul>${shown().map((n) => `<li data-id="${n.id}"><span class="txt" title="Click to edit">${esc(n.text)}<span class="meta">${n.by === 'claude' ? 'Claude' : 'you'} · <span class="nid" title="Copy #${n.id} to tell Claude which note">#${n.id}</span> ${when(n.at)}</span></span>${asking === n.id
+      ${shown().length ? `<ul>${shown().map((n) => `<li data-id="${n.id}"><span class="txt" title="Click to edit">${esc(n.text)}<span class="meta">${n.by === 'claude' ? 'Claude' : 'you'} · <span class="nid" title="Click to copy">#${n.id}</span> ${when(n.at)}</span></span>${asking === n.id
         ? '<span class="ask">Close? <button class="yes">Yes</button><button class="no">No</button></span>'
         : '<button class="x" title="Close this note">✕</button>'}</li>`).join('')}</ul>`
         : (err ? '' : loaded ? '<div class="empty">No notes in this session.</div>' : '<div class="empty">Loading…</div>')}
@@ -133,10 +133,12 @@
       const nid = li.querySelector('.nid');
       if (nid) nid.onclick = (e) => {
         e.stopPropagation();
-        navigator.clipboard?.writeText('#' + id).then(() => { nid.textContent = 'copied'; setTimeout(() => { nid.textContent = '#' + id; }, 900); }).catch(() => {});
+        document.getSelection().selectAllChildren(nid);   // selected too, so Ctrl+C works even where the clipboard API is refused
+        navigator.clipboard?.writeText('#' + id).then(() => { nid.classList.add('ok'); setTimeout(() => nid.classList.remove('ok'), 700); }).catch(() => {});
       };
       txt.onclick = () => {
         if (editing) return;
+        const sel = document.getSelection(); if (sel && !sel.isCollapsed && txt.contains(sel.anchorNode)) return;   // selecting text to copy it is not a click to edit
         editing = id; txt.textContent = n.text; txt.contentEditable = 'plaintext-only'; txt.focus();
         document.getSelection().selectAllChildren(txt); document.getSelection().collapseToEnd();
         const done = async (keep) => {
