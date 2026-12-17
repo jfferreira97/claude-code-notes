@@ -36,18 +36,24 @@
     .ask .yes{background:#b3261e;color:#fff}.ask .no{background:#efe0a0}
     .undo{display:flex;align-items:center;gap:8px;padding:5px 8px;background:#2b2615;color:#fff6c7;font-size:11.5px}
     .undo span{flex:1}.undo button{background:#fde98a;color:#2b2615}
-    .add{display:flex;border-top:1px solid #ead98f}
-    .add input{all:unset;flex:1;padding:6px 8px;font:inherit}.add input::placeholder{color:#a3955a}
+    .add{display:flex;flex-direction:column;border-top:1px solid #ead98f}
+    .add .grip{height:7px;cursor:ns-resize;background:linear-gradient(#ead98f,#ead98f) center/28px 2px no-repeat}
+    .add textarea{all:unset;box-sizing:border-box;width:100%;padding:4px 8px 6px;font:inherit;white-space:pre-wrap;word-break:break-word;overflow:auto;min-height:30px}
+    .add textarea::placeholder{color:#a3955a}
+    .add .hint{font-size:10px;opacity:.5;padding:0 8px 4px;text-align:right}
     .empty,.err{padding:6px 8px;opacity:.6}.err{color:#b3261e;opacity:.9}
     .pill{position:fixed;z-index:2147483000;font:600 12px system-ui;background:#fde98a;color:#2b2615;border:1px solid #e9d77a;
       border-radius:999px;padding:4px 10px;cursor:pointer;box-shadow:0 3px 12px rgba(0,0,0,.18)}
   </style><div class="wrap"></div>`;
   const wrap = root.querySelector('.wrap');
   let pos = { right: 18, top: 70 }, busy = false, asking = null;
+  // what is being typed in "Add a note…": kept across redraws (the card redraws every few seconds, which used to wipe it)
+  let draft = '', draftH = 0, draftSel = null, typing = false;
+  const MAX = 4000;
   const UNDO_MS = 6000;
   const closing = new Map(); // id -> { note, timer }: closed on the page, not yet on the server
   const shown = () => notes.filter((n) => !closing.has(n.id));
-  chrome.storage.local.get(['pos', 'open'], (v) => { if (v.pos) pos = v.pos; if (v.open === false) open = false; draw(); });
+  chrome.storage.local.get(['pos', 'open', 'draftH'], (v) => { if (v.pos) pos = v.pos; if (v.open === false) open = false; if (v.draftH) draftH = v.draftH; draw(); });
 
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const when = (iso) => { const d = new Date(iso); return d.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
@@ -64,7 +70,7 @@
       const p = wrap.firstChild; place(p); p.onclick = () => { open = true; chrome.storage.local.set({ open }); draw(); };
       return;
     }
-    if (editing || busy) return; // never redraw under the person's typing, dragging or resizing
+    if (editing || busy || typing) return; // never redraw under the person's typing, dragging or resizing
     wrap.innerHTML = `<div class="card"><div class="head"><span class="t">📌 Notes</span><button class="min" title="Minimize">–</button></div>
       ${err ? `<div class="err">${esc(err)}</div>` : ''}
       ${shown().length ? `<ul>${shown().map((n) => `<li data-id="${n.id}"><span class="txt" title="Click to edit">${esc(n.text)}<span class="meta">${n.by === 'claude' ? 'Claude' : 'you'} · ${when(n.at)}</span></span>${asking === n.id
@@ -72,7 +78,7 @@
         : '<button class="x" title="Close this note">✕</button>'}</li>`).join('')}</ul>`
         : (err ? '' : loaded ? '<div class="empty">No notes in this session.</div>' : '<div class="empty">Loading…</div>')}
       ${[...closing.values()].map((c) => `<div class="undo" data-id="${c.note.id}"><span>Closed: ${esc(c.note.text.slice(0, 40))}${c.note.text.length > 40 ? '…' : ''}</span><button>Undo</button></div>`).join('')}
-      <div class="add"><input placeholder="Add a note…" maxlength="500"></div>
+      <div class="add"><div class="grip" title="Drag up to make room"></div><textarea rows="1" placeholder="Add a note…  (Enter saves, Shift+Enter new line)" maxlength="${MAX}"></textarea>${draft.length > MAX - 300 ? `<div class="hint">${draft.length}/${MAX}</div>` : ''}</div>
       ${['l', 'r', 't', 'b', 'tl', 'tr', 'bl', 'br'].map((d) => `<div class="rz ${d}" data-d="${d}"></div>`).join('')}</div>`;
     const card = wrap.firstChild; place(card);
     card.querySelector('.min').onclick = () => { open = false; chrome.storage.local.set({ open }); draw(); };
@@ -95,10 +101,11 @@
         document.getSelection().selectAllChildren(txt); document.getSelection().collapseToEnd();
         const done = async (keep) => {
           if (editing !== id) return; editing = null;
-          const t = txt.textContent.replace(/\s+/g, ' ').trim();
+          const t = txt.textContent.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();   // line breaks stay
           if (keep && t && t !== n.text) { n.text = t; draw(); await call(`/s/${sid}/notes/${id}`, 'PATCH', { text: t, by: 'person' }); }
           refresh();
         };
+        txt.onkeypress = txt.onkeyup = (e) => e.stopPropagation();
         txt.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(true); } if (e.key === 'Escape') done(false); };
         txt.onblur = () => done(true);
       };
@@ -106,13 +113,31 @@
     card.querySelectorAll('.undo').forEach((u) => {
       u.querySelector('button').onclick = () => { const c = closing.get(u.dataset.id); if (c) { clearTimeout(c.timer); closing.delete(u.dataset.id); } draw(); };
     });
-    const input = card.querySelector('.add input');
+    const input = card.querySelector('.add textarea');
+    const fit = () => { input.style.height = 'auto'; input.style.height = Math.max(draftH, Math.min(input.scrollHeight, innerHeight * 0.5)) + 'px'; };
+    input.value = draft; fit();
+    if (draftSel) { input.focus(); input.setSelectionRange(draftSel[0], draftSel[1]); }
+    input.onfocus = () => { typing = true; };
+    input.onblur = () => { typing = false; draftSel = null; };
+    input.oninput = () => { draft = input.value; fit(); };
+    // every key stays in the box: claude.ai's own shortcuts would otherwise move the focus to its prompt
+    input.onkeypress = input.onkeyup = (e) => { e.stopPropagation(); draftSel = [input.selectionStart, input.selectionEnd]; };
     input.onkeydown = async (e) => {
-      e.stopPropagation(); // claude.ai's own shortcuts stay out of it
-      if (e.key !== 'Enter') return;
+      e.stopPropagation();
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+      e.preventDefault();
       const t = input.value.trim(); if (!t) return;
-      input.value = '';
-      await call(`/s/${sid}/notes`, 'POST', { text: t, by: 'person' }); refresh();
+      draft = ''; input.value = ''; fit();
+      await call(`/s/${sid}/notes`, 'POST', { text: t, by: 'person' });
+      typing = false; draftSel = document.activeElement === host ? [0, 0] : null; refresh();
+    };
+    // the grip above the box: drag it up to make the box taller (the list above gives up the room)
+    card.querySelector('.add .grip').onmousedown = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const sy = e.clientY, h0 = input.getBoundingClientRect().height; busy = true;
+      const move = (m) => { draftH = Math.min(Math.max(30, h0 - (m.clientY - sy)), innerHeight * 0.7); input.style.height = draftH + 'px'; };
+      const up = () => { busy = false; removeEventListener('mousemove', move); removeEventListener('mouseup', up); chrome.storage.local.set({ draftH }); };
+      addEventListener('mousemove', move); addEventListener('mouseup', up);
     };
   }
 
@@ -162,7 +187,7 @@
     const m = location.pathname.match(/\/code\/(session_[A-Za-z0-9]+)/);
     const next = m ? m[1] : null;
     if (next === sid) return;
-    sid = next; notes = []; err = ''; editing = null; loaded = false; asking = null; closing.clear();
+    sid = next; notes = []; err = ''; editing = null; draft = ''; draftSel = null; typing = false; loaded = false; asking = null; closing.clear();
     clearInterval(timer);
     if (sid) { refresh(); timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS); } else draw();
   }

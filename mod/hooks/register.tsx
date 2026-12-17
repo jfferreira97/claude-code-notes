@@ -45,14 +45,17 @@ async function relay($: EngineInterface) {
   const fresh = r.events.filter(e => e.n > seen)
   if (!fresh.length) return
   await update($, cursor, () => r.last)
-  const lines = fresh.map(e =>
-    e.kind === 'closed' ? `closed note ${e.note.id}: "${e.note.text}"`
-      : e.kind === 'edited' ? `edited note ${e.note.id} from "${e.before}" to "${e.note.text}"`
-        : `added note ${e.note.id}: "${e.note.text}"`)
-  void $.prompt.submit({
-    text: `[sticky notes] The person ${lines.join('; ')}. Acknowledge it in one or two short lines in their language, and act on it if it changes what you are doing (a closed note may mean that thing is off).`,
-  })
+  // No prompt is sent: a note is often a "btw for later", and a turn started for it would cut into the work in progress.
+  // The change only joins the system prompt (see prompt.compose), where Claude reads it at its next turn.
+  const now = Date.now()
+  for (const e of fresh)
+    changes.push({ at: now, line:
+      e.kind === 'closed' ? `closed note ${e.note.id}: "${e.note.text}"`
+        : e.kind === 'edited' ? `edited note ${e.note.id} from "${e.before}" to "${e.note.text}"`
+          : `added note ${e.note.id}: "${e.note.text}"` })
 }
+// the person's recent changes, kept 6 hours (the last 20), for the system prompt
+const changes: { at: number; line: string }[] = []
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -108,10 +111,15 @@ export const register: Register = on => {
     const r = await next(e)
     let l: Note[] = []
     try { l = await list($) } catch { return r }
-    if (!l.length) return r
+    while (changes.length && (changes.length > 20 || Date.now() - changes[0].at > 6 * 3600e3)) changes.shift()
+    if (!l.length && !changes.length) return r
     const text =
-      'STICKY NOTES pinned to this session (the person sees them on the session page; keep them true with the `note` tool, remove one when it is done):\n' +
-      l.map(n => `- ${n.id} (${n.at.slice(0, 16).replace('T', ' ')}, by ${n.by}): ${n.text}`).join('\n')
+      (l.length ? 'STICKY NOTES pinned to this session (the person sees them on the session page; keep them true with the `note` tool, remove one when it is done):\n' +
+        l.map(n => `- ${n.id} (${n.at.slice(0, 16).replace('T', ' ')}, by ${n.by}): ${n.text}`).join('\n') : '') +
+      (changes.length ? (l.length ? '\n\n' : '') +
+        'Recent changes the person made to the notes. Information only: do not acknowledge them, mention them or work on them unless the person ' +
+        'asks in the conversation. Just keep them in mind (a closed note may mean that thing is off).\n' +
+        changes.map(c => `- ${new Date(c.at).toISOString().slice(11, 16)} UTC: ${c.line}`).join('\n') : '')
     return { sections: [...r.sections, { id: 'session-notes:list', text, scope: 'session' as const }] }
   })
 

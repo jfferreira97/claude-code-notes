@@ -41,7 +41,8 @@ const send = (res, code, body) => {
   res.end(JSON.stringify(body));
 };
 const body = (req) => new Promise((ok) => { let s = ''; req.on('data', (c) => { s += c; if (s.length > 20000) req.destroy(); }); req.on('end', () => { try { ok(JSON.parse(s || '{}')); } catch { ok({}); } }); });
-const clean = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
+// line breaks are kept (a note can be a paragraph or a list), up to 4000 characters
+const clean = (t) => String(t ?? '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000);
 
 createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return send(res, 204, {});
