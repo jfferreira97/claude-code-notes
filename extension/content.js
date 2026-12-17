@@ -48,7 +48,7 @@
   const wrap = root.querySelector('.wrap');
   let pos = { right: 18, top: 70 }, busy = false, asking = null;
   // what is being typed in "Add a note…": kept across redraws (the card redraws every few seconds, which used to wipe it)
-  let draft = '', draftH = 0, draftSel = null, typing = false;
+  let draft = '', draftH = 0, draftSel = null, typing = false, lastHtml = '';
   const MAX = 4000;
   const UNDO_MS = 6000;
   const closing = new Map(); // id -> { note, timer }: closed on the page, not yet on the server
@@ -66,12 +66,13 @@
     if (!sid) { host.remove(); return; }
     if (!host.isConnected) document.documentElement.appendChild(host);
     if (!open) {
+      lastHtml = '';
       wrap.innerHTML = `<div class="pill" title="Claude Code Notes">📌 ${shown().length}</div>`;
-      const p = wrap.firstChild; place(p); p.onclick = () => { open = true; chrome.storage.local.set({ open }); draw(); };
+      const p = wrap.firstChild; place(p); p.onclick = () => { open = true; typing = false; busy = false; editing = null; draftSel = null; chrome.storage.local.set({ open }); draw(); };
       return;
     }
     if (editing || busy || typing) return; // never redraw under the person's typing, dragging or resizing
-    wrap.innerHTML = `<div class="card"><div class="head"><span class="t">📌 Notes</span><button class="min" title="Minimize">–</button></div>
+    const html = `<div class="card"><div class="head"><span class="t">📌 Notes</span><button class="min" title="Minimize">–</button></div>
       ${err ? `<div class="err">${esc(err)}</div>` : ''}
       ${shown().length ? `<ul>${shown().map((n) => `<li data-id="${n.id}"><span class="txt" title="Click to edit">${esc(n.text)}<span class="meta">${n.by === 'claude' ? 'Claude' : 'you'} · ${when(n.at)}</span></span>${asking === n.id
         ? '<span class="ask">Close? <button class="yes">Yes</button><button class="no">No</button></span>'
@@ -80,8 +81,13 @@
       ${[...closing.values()].map((c) => `<div class="undo" data-id="${c.note.id}"><span>Closed: ${esc(c.note.text.slice(0, 40))}${c.note.text.length > 40 ? '…' : ''}</span><button>Undo</button></div>`).join('')}
       <div class="add"><div class="grip" title="Drag up to make room"></div><textarea rows="1" placeholder="Add a note…  (Enter saves, Shift+Enter new line)" maxlength="${MAX}"></textarea>${draft.length > MAX - 300 ? `<div class="hint">${draft.length}/${MAX}</div>` : ''}</div>
       ${['l', 'r', 't', 'b', 'tl', 'tr', 'bl', 'br'].map((d) => `<div class="rz ${d}" data-d="${d}"></div>`).join('')}</div>`;
+    // nothing changed since the last poll: leave the card alone (a redraw would throw away the list's scroll position)
+    if (html === lastHtml && wrap.firstChild?.classList?.contains('card')) return;
+    const keepScroll = wrap.querySelector('ul')?.scrollTop ?? 0;
+    wrap.innerHTML = html; lastHtml = html;
     const card = wrap.firstChild; place(card);
-    card.querySelector('.min').onclick = () => { open = false; chrome.storage.local.set({ open }); draw(); };
+    const list = card.querySelector('ul'); if (list) list.scrollTop = keepScroll;
+    card.querySelector('.min').onclick = () => { open = false; typing = false; busy = false; editing = null; draftSel = null; chrome.storage.local.set({ open }); draw(); };
     drag(card, card.querySelector('.head'));
     card.querySelectorAll('.rz').forEach((h) => resize(card, h, h.dataset.d));
     card.querySelectorAll('li').forEach((li) => {
@@ -100,7 +106,7 @@
         editing = id; txt.textContent = n.text; txt.contentEditable = 'plaintext-only'; txt.focus();
         document.getSelection().selectAllChildren(txt); document.getSelection().collapseToEnd();
         const done = async (keep) => {
-          if (editing !== id) return; editing = null;
+          if (editing !== id) return; editing = null; lastHtml = '';
           const t = txt.textContent.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();   // line breaks stay
           if (keep && t && t !== n.text) { n.text = t; draw(); await call(`/s/${sid}/notes/${id}`, 'PATCH', { text: t, by: 'person' }); }
           refresh();
