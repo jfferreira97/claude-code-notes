@@ -41,6 +41,11 @@
     .add textarea{all:unset;box-sizing:border-box;width:100%;padding:4px 8px 6px;font:inherit;white-space:pre-wrap;word-break:break-word;overflow:auto;min-height:30px}
     .add textarea::placeholder{color:#a3955a}
     .add .hint{font-size:10px;opacity:.5;padding:0 8px 4px;text-align:right}
+    .add .row{display:flex;align-items:flex-start}.add .row textarea{flex:1}
+    .add .mic{all:unset;cursor:pointer;padding:4px 4px 0;opacity:.55;font-size:13px}.add .mic:hover{opacity:1}
+    .add .mic.on{opacity:1;animation:rec 1s infinite}@keyframes rec{50%{opacity:.35}}
+    .add .lang{all:unset;cursor:pointer;font:600 9.5px ui-monospace,monospace;opacity:.5;padding:7px 8px 0 0}.add .lang:hover{opacity:1}
+    .nid{cursor:copy;text-decoration:underline dotted}.nid:hover{opacity:1}
     .empty,.err{padding:6px 8px;opacity:.6}.err{color:#b3261e;opacity:.9}
     .pill{position:fixed;z-index:2147483000;font:600 12px system-ui;background:#fde98a;color:#2b2615;border:1px solid #e9d77a;
       border-radius:999px;padding:4px 10px;cursor:pointer;box-shadow:0 3px 12px rgba(0,0,0,.18)}
@@ -53,7 +58,31 @@
   const UNDO_MS = 6000;
   const closing = new Map(); // id -> { note, timer }: closed on the page, not yet on the server
   const shown = () => notes.filter((n) => !closing.has(n.id));
-  chrome.storage.local.get(['pos', 'open', 'draftH'], (v) => { if (v.pos) pos = v.pos; if (v.open === false) open = false; if (v.draftH) draftH = v.draftH; draw(); });
+  // dictation (Chrome's Web Speech API): words go into "Add a note…"; language toggles PT / EN
+  let rec = null, recBase = '', micLang = 'pt-PT', finishEdit = null;
+  chrome.storage.local.get(['pos', 'open', 'draftH', 'micLang'], (v) => { if (v.pos) pos = v.pos; if (v.open === false) open = false; if (v.draftH) draftH = v.draftH; if (v.micLang) micLang = v.micLang; draw(); });
+  function mic() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { err = 'Dictation needs Chrome speech recognition'; lastHtml = ''; draw(); return; }
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.lang = micLang; rec.continuous = true; rec.interimResults = true;
+    recBase = draft.trim() ? draft.replace(/\s*$/, ' ') : '';
+    rec.onresult = (e) => {
+      let said = ''; for (const r of e.results) said += r[0].transcript;
+      draft = (recBase + said.trim()).slice(0, MAX);
+      const ta = root.querySelector('.add textarea'); if (ta) { ta.value = draft; ta.dispatchEvent(new Event('fit')); }
+    };
+    rec.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') err = 'Microphone blocked for claude.ai (site settings)'; };
+    rec.onend = () => { rec = null; lastHtml = ''; draw(); };
+    try { rec.start(); } catch { rec = null; }
+    err = ''; lastHtml = ''; draw();
+  }
+  // a click anywhere outside the note being edited ends the edit (saved), like Enter
+  document.addEventListener('pointerdown', (e) => {
+    if (!editing || !finishEdit) return;
+    const t = root.querySelector(`li[data-id="${editing}"] .txt`);
+    if (t && !e.composedPath().includes(t)) finishEdit(true);
+  }, true);
 
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const when = (iso) => { const d = new Date(iso); return d.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
@@ -74,12 +103,12 @@
     if (editing || busy || typing) return; // never redraw under the person's typing, dragging or resizing
     const html = `<div class="card"><div class="head"><span class="t">📌 Notes</span><button class="min" title="Minimize">–</button></div>
       ${err ? `<div class="err">${esc(err)}</div>` : ''}
-      ${shown().length ? `<ul>${shown().map((n) => `<li data-id="${n.id}"><span class="txt" title="Click to edit">${esc(n.text)}<span class="meta">${n.by === 'claude' ? 'Claude' : 'you'} · ${when(n.at)}</span></span>${asking === n.id
+      ${shown().length ? `<ul>${shown().map((n) => `<li data-id="${n.id}"><span class="txt" title="Click to edit">${esc(n.text)}<span class="meta">${n.by === 'claude' ? 'Claude' : 'you'} · <span class="nid" title="Copy #${n.id} to tell Claude which note">#${n.id}</span> ${when(n.at)}</span></span>${asking === n.id
         ? '<span class="ask">Close? <button class="yes">Yes</button><button class="no">No</button></span>'
         : '<button class="x" title="Close this note">✕</button>'}</li>`).join('')}</ul>`
         : (err ? '' : loaded ? '<div class="empty">No notes in this session.</div>' : '<div class="empty">Loading…</div>')}
       ${[...closing.values()].map((c) => `<div class="undo" data-id="${c.note.id}"><span>Closed: ${esc(c.note.text.slice(0, 40))}${c.note.text.length > 40 ? '…' : ''}</span><button>Undo</button></div>`).join('')}
-      <div class="add"><div class="grip" title="Drag up to make room"></div><textarea rows="1" placeholder="Add a note…  (Enter saves, Shift+Enter new line)" maxlength="${MAX}"></textarea>${draft.length > MAX - 300 ? `<div class="hint">${draft.length}/${MAX}</div>` : ''}</div>
+      <div class="add"><div class="grip" title="Drag up to make room"></div><div class="row"><textarea rows="1" placeholder="Add a note…  (Enter saves, Shift+Enter new line)" maxlength="${MAX}"></textarea><button class="mic${rec ? ' on' : ''}" title="${rec ? 'Listening… click to stop' : 'Dictate'}">🎤</button><button class="lang" title="Dictation language">${micLang.slice(0, 2).toUpperCase()}</button></div>${draft.length > MAX - 300 ? `<div class="hint">${draft.length}/${MAX}</div>` : ''}</div>
       ${['l', 'r', 't', 'b', 'tl', 'tr', 'bl', 'br'].map((d) => `<div class="rz ${d}" data-d="${d}"></div>`).join('')}</div>`;
     // nothing changed since the last poll: leave the card alone (a redraw would throw away the list's scroll position)
     if (html === lastHtml && wrap.firstChild?.classList?.contains('card')) return;
@@ -101,12 +130,17 @@
         const timer = setTimeout(async () => { closing.delete(id); await call(`/s/${s}/notes/${id}?by=person`, 'DELETE'); refresh(); }, UNDO_MS);
         closing.set(id, { note: n, timer }); draw();
       };
+      const nid = li.querySelector('.nid');
+      if (nid) nid.onclick = (e) => {
+        e.stopPropagation();
+        navigator.clipboard?.writeText('#' + id).then(() => { nid.textContent = 'copied'; setTimeout(() => { nid.textContent = '#' + id; }, 900); }).catch(() => {});
+      };
       txt.onclick = () => {
         if (editing) return;
         editing = id; txt.textContent = n.text; txt.contentEditable = 'plaintext-only'; txt.focus();
         document.getSelection().selectAllChildren(txt); document.getSelection().collapseToEnd();
         const done = async (keep) => {
-          if (editing !== id) return; editing = null; lastHtml = '';
+          if (editing !== id) return; editing = null; finishEdit = null; lastHtml = '';
           const t = txt.textContent.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();   // line breaks stay
           if (keep && t && t !== n.text) { n.text = t; draw(); await call(`/s/${sid}/notes/${id}`, 'PATCH', { text: t, by: 'person' }); }
           refresh();
@@ -114,6 +148,7 @@
         txt.onkeypress = txt.onkeyup = (e) => e.stopPropagation();
         txt.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(true); } if (e.key === 'Escape') done(false); };
         txt.onblur = () => done(true);
+        finishEdit = done;
       };
     });
     card.querySelectorAll('.undo').forEach((u) => {
@@ -126,12 +161,20 @@
     input.onfocus = () => { typing = true; };
     input.onblur = () => { typing = false; draftSel = null; };
     input.oninput = () => { draft = input.value; fit(); };
+    input.addEventListener('fit', fit);   // dictation filled the box
+    card.querySelector('.add .mic').onclick = () => mic();
+    card.querySelector('.add .lang').onclick = () => {
+      micLang = micLang.startsWith('pt') ? 'en-US' : 'pt-PT'; chrome.storage.local.set({ micLang });
+      if (rec) rec.stop();   // the next click listens in the new language
+      lastHtml = ''; draw();
+    };
     // every key stays in the box: claude.ai's own shortcuts would otherwise move the focus to its prompt
     input.onkeypress = input.onkeyup = (e) => { e.stopPropagation(); draftSel = [input.selectionStart, input.selectionEnd]; };
     input.onkeydown = async (e) => {
       e.stopPropagation();
       if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
       e.preventDefault();
+      if (rec) { rec.onresult = null; rec.stop(); }
       const t = input.value.trim(); if (!t) return;
       draft = ''; input.value = ''; fit();
       await call(`/s/${sid}/notes`, 'POST', { text: t, by: 'person' });
