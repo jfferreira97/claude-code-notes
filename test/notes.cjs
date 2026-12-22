@@ -156,6 +156,10 @@ require('./harness.cjs')(async ({ ctx, ok, as, SID }) => {
 
   const ev = (await api('/events?after=0')).events.map((e) => e.kind).join(',');
   ok(ev === 'edited,added,edited,closed', 'Claude is told: ' + ev);
+  await card.locator('.add textarea').fill('one more'); await page.keyboard.press('Enter'); await page.keyboard.type('and about the logo'); await page.keyboard.press('Enter'); await page.keyboard.type('and the colours'); await page.waitForTimeout(800);
+  ok((await api('/notes')).some((n) => n.text === 'and about the logo') && await card.locator('.add textarea').inputValue() === 'and the colours', 'and the next ones right after, without clicking the box again');
+  await card.locator('.add textarea').fill(''); await page.keyboard.press('Tab');
+  { const n = (await api('/notes')).find((n) => n.text === 'and about the logo'); await api(`/notes/${n.id}`, 'DELETE'); await page.waitForTimeout(600); }
   await page.goto('https://claude.ai/new');
   await page.waitForTimeout(1500);
   ok(!(await page.locator('#claude-code-notes').count()), 'no card outside a session page');

@@ -241,6 +241,8 @@
     // nothing changed since the last poll: leave the card alone (a redraw would throw away the list's scroll position)
     if (html === lastHtml && wrap.firstChild?.classList?.contains('card')) return;
     const keepScroll = wrap.querySelector('ul')?.scrollTop ?? 0;
+    // the cursor stays in the box, so the next note can be typed right after Enter (replacing the box makes it lose the focus)
+    const box = wrap.querySelector('.add textarea'), sel = box && root.activeElement === box ? [box.selectionStart, box.selectionEnd] : draftSel;
     wrap.innerHTML = html; lastHtml = html;
     const card = wrap.firstChild; place(card);
     const list = card.querySelector('ul'); if (list) list.scrollTop = keepScroll;
@@ -312,7 +314,7 @@
     const input = card.querySelector('.add textarea');
     const fit = () => { input.style.height = 'auto'; input.style.height = Math.max(draftH, Math.min(input.scrollHeight, innerHeight * 0.5)) + 'px'; };
     input.value = draft; fit();
-    if (draftSel) { input.focus(); input.setSelectionRange(draftSel[0], draftSel[1]); }
+    if (sel) { input.focus(); input.setSelectionRange(sel[0], sel[1]); }
     input.onfocus = () => { typing = true; };
     input.onblur = () => { typing = false; draftSel = null; };
     input.oninput = () => { draft = input.value; fit(); goNew.classList.toggle('ready', !!draft.trim()); };
@@ -342,7 +344,7 @@
       const t = input.value.trim(); if (!t) return;
       draft = ''; input.value = ''; fit();
       await call(`/s/${sid}/notes`, 'POST', { text: t, by: 'person' });
-      typing = false; draftSel = document.activeElement === host ? [0, 0] : null; refresh();
+      typing = false; refresh();
     };
     // the grip above the box: drag it up to make the box taller (the list above gives up the room)
     card.querySelector('.add .grip').onmousedown = (e) => {
