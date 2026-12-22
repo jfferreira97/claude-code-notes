@@ -1,0 +1,80 @@
+// Notes on a session's page: Claude adds one -> it shows -> the person edits it, adds one, closes one -> each is an event for Claude.
+require('./harness.cjs')(async ({ ctx, ok, as, SID }) => {
+  const api = as(SID);
+  const note = await api('/notes', 'POST', { text: 'in 2 days: decide on the VIP alerts', by: 'claude' });
+  const page = await ctx.newPage();
+  await page.goto('https://claude.ai/code/' + SID);
+  const card = page.locator('#claude-code-notes .card');
+  await card.waitFor({ timeout: 10000 });
+  ok(await card.getByText('in 2 days: decide on the VIP alerts').isVisible(), 'a note Claude added shows on the session page');
+
+  await card.locator('.txt').first().click();
+  await page.keyboard.press('End'); await page.keyboard.type(' (or later)'); await page.keyboard.press('Enter');
+  await page.waitForTimeout(800);
+  ok((await api('/notes'))[0]?.text === 'in 2 days: decide on the VIP alerts (or later)', 'the person edits it in place');
+
+  await card.locator('.add textarea').fill('ask about the banner'); await card.locator('.add textarea').press('Enter');
+  await page.waitForTimeout(800);
+  ok((await api('/notes')).some((n) => n.text === 'ask about the banner' && n.by === 'person'), 'the person adds a note');
+
+  // ---- where the notes live
+  const at = () => page.evaluate(() => { const p = document.querySelector('#claude-code-notes').parentElement; return p.closest('.dframe-sidebar') ? 'list' : p.closest('.rail') ? 'panel' : 'page'; });
+  const put = async (name) => { await card.locator('.where').click(); await page.locator('#claude-code-notes-menu').getByText(name).click(); await page.waitForTimeout(400); };
+  const box = (q) => page.locator(q).boundingBox();
+  ok(await at() === 'list' && (await box('#claude-code-notes')).y + (await box('#claude-code-notes')).height <= (await box('.df-bottom-tray')).y + 1, 'the notes start in the session list, above its foot');
+  ok((await box('.dframe-nav-scroll')).height + (await box('.dframe-nav-scroll')).y <= (await box('#claude-code-notes')).y + 1, 'and cover none of it');
+  const long = await api('/notes', 'POST', { text: Array.from({ length: 14 }, (_, i) => 'line ' + (i + 1)).join('\n'), by: 'claude' }), li = card.locator(`li[data-id="${long.id}"]`);
+  await li.getByText('Show more').waitFor();
+  const h0 = (await li.boundingBox()).height; await li.getByText('Show more').click();
+  ok((await li.boundingBox()).height > h0 * 1.6 && await li.getByText('Show less').isVisible(), 'a long note is cut short, and opens whole');
+  await card.locator('.add textarea').fill('half a thought');
+  await card.locator('.fold').click();
+  ok((await box('#claude-code-notes')).height < 50, 'folds to its heading'); await card.locator('.fold').click();
+  ok(await card.locator('.add textarea').inputValue() === 'half a thought', 'and keeps what was being typed');
+  await put('In the activity panel');
+  ok(await at() === 'panel', 'moves to the activity panel');
+  await page.evaluate(() => { document.querySelector('.rail').hidden = true; });
+  const pill = page.locator('#claude-code-notes .pill'); await pill.waitFor();
+  ok(await at() === 'page', 'that panel closed, a small pill stays'); await pill.click();
+  ok(await card.isVisible() && await card.locator('.add textarea').inputValue() === 'half a thought', 'and opens the notes over the page');
+  await page.evaluate(() => { document.querySelector('.rail').hidden = false; }); await page.waitForTimeout(500);
+  ok(await at() === 'panel', 'the panel back, so are the notes');
+  await page.evaluate(() => { const r = document.querySelector('.rail'); r.innerHTML = '<aside aria-label="Activity panel"><div>Environment, rebuilt</div></aside>'; }); await page.waitForTimeout(500);
+  ok(await at() === 'panel' && await card.isVisible(), 'they survive the page rebuilding the panel');
+  await put('Floating');
+  ok(await at() === 'page', 'and they float');
+  await card.locator('.add textarea').fill(''); await api('/notes/' + long.id + '?by=claude', 'DELETE'); await page.evaluate(() => document.activeElement?.blur());
+  await li.waitFor({ state: 'detached' });
+
+  // resize from the left edge and the bottom-right corner
+  const b0 = await card.boundingBox();
+  await page.mouse.move(b0.x + 2, b0.y + b0.height / 2); await page.mouse.down(); await page.mouse.move(b0.x - 98, b0.y + b0.height / 2, { steps: 5 }); await page.mouse.up();
+  const b1 = await card.boundingBox();
+  await page.mouse.move(b1.x + b1.width - 5, b1.y + b1.height - 5); await page.mouse.down(); await page.mouse.move(b1.x + b1.width + 10, b1.y + b1.height + 115, { steps: 5 }); await page.mouse.up();
+  const b2 = await card.boundingBox();
+  ok(Math.round(b1.width - b0.width) === 100 && Math.round(b1.x + b1.width) === Math.round(b0.x + b0.width), 'resizes from the left edge (right side stays)');
+  ok(Math.round(b2.width - b1.width) === 15 && Math.round(b2.height - b1.height) === 120 && Math.round(b2.x) === Math.round(b1.x), 'resizes from a corner (left side stays)');
+  await page.waitForTimeout(4500); // a refresh redraws the card: the size stays
+  const b3 = await card.boundingBox();
+  ok(Math.round(b3.width) === Math.round(b2.width) && Math.round(b3.height) === Math.round(b2.height), 'keeps its size across a refresh');
+
+  const row = card.locator(`li[data-id="${note.id}"]`);
+  const onServer = async () => (await api('/notes')).some((n) => n.id === note.id);
+  await row.locator('.x').click();
+  ok(await row.getByText('Close?').isVisible(), 'closing asks first');
+  await row.locator('.no').click();
+  ok(await row.locator('.x').isVisible() && await onServer(), 'No keeps the note');
+  await row.locator('.x').click(); await row.locator('.yes').click();
+  ok(!(await row.count()) && await card.locator('.undo').isVisible() && await onServer(), 'Yes hides it with an Undo, the server still has it');
+  await card.locator('.undo button').click();
+  ok(await row.isVisible() && await onServer(), 'Undo brings it back');
+  await row.locator('.x').click(); await row.locator('.yes').click();
+  await page.waitForTimeout(7000);
+  ok(!(await onServer()) && !(await card.locator('.undo').count()), 'the person closes a note (after the undo time)');
+
+  const ev = (await api('/events?after=0')).events.map((e) => e.kind).join(',');
+  ok(ev === 'edited,added,closed', 'Claude is told: ' + ev);
+  await page.goto('https://claude.ai/new');
+  await page.waitForTimeout(1500);
+  ok(!(await page.locator('#claude-code-notes').count()), 'no card outside a session page');
+});

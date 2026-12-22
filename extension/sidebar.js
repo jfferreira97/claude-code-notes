@@ -1,0 +1,275 @@
+// Groups of sessions in claude.ai/code's own session list: the master with its threads under it, like a tree.
+//
+// The list belongs to the page's React app, so nothing in it is ever moved, rewritten or removed. Rows get data-ccn-*
+// attributes, a stylesheet draws the tree from them, and the CSS `order` of the rows (the list is a flex column) brings a
+// group together. Two small buttons are added: one beside the list's own heading button, one on each master (fold/unfold).
+// If claude.ai changes its page and the rows are not recognised, nothing is tagged and the list looks as it always did.
+(() => {
+  const LINK = 'a[href*="/code/session_"]';
+  const sidOf = (a) => a.getAttribute('href').match(/\/code\/(session_[A-Za-z0-9]+)/)?.[1];
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = (d) => { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('width', 16); s.setAttribute('height', 16); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', 1.3); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); s.append(p); return s; };
+  const TREE = 'M2.5 3.5h5M4.5 3.5v9M4.5 8h3M4.5 12.5h3M10 8h3.5M10 12.5h3.5';
+  const box = (check) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill-rule='evenodd' fill='#000' d='${check
+    ? 'M4 1h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H4a3 3 0 0 1-3-3V4a3 3 0 0 1 3-3Zm7.9 4.3a.8.8 0 0 0-1.2-1L7 9 5.2 7.3a.8.8 0 0 0-1.1 1.1l2.4 2.4a.8.8 0 0 0 1.1 0Z'
+    : 'M4 1h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H4a3 3 0 0 1-3-3V4a3 3 0 0 1 3-3Zm0 1.3A1.7 1.7 0 0 0 2.3 4v8A1.7 1.7 0 0 0 4 13.7h8a1.7 1.7 0 0 0 1.7-1.7V4A1.7 1.7 0 0 0 12 2.3Z'}'/></svg>`)}") center/contain no-repeat`;
+
+  // every colour comes from the row's own text colour, so light, dark and any later theme just work
+  const LOOK = `
+    [data-ccn-role=master] a > :first-child{margin-inline-start:18px !important}
+    [data-ccn-role=thread] a > :first-child{margin-inline-start:24px !important}
+    [data-ccn-hidden]{display:none !important}
+    [data-ccn-role=thread]::before{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:-2px;height:18px;width:9px;box-sizing:border-box;
+      border:solid currentColor;border-width:0 0 1px 1px;border-bottom-left-radius:6px;opacity:.28}
+    [data-ccn-role=thread]:not([data-ccn-last])::after{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:14px;bottom:1px;width:1px;background:currentColor;opacity:.28}
+    .ccn-group[data-first]{opacity:.75 !important;visibility:visible !important}
+    .ccn-fold{all:unset;box-sizing:border-box;position:absolute;z-index:2;left:5px;top:6px;width:20px;height:20px;display:grid;place-items:center;border-radius:5px;cursor:pointer;opacity:.6;color:inherit}
+    .ccn-fold:hover{opacity:1;background:color-mix(in srgb,currentColor 12%,transparent)}
+    .ccn-fold:focus-visible{opacity:1;outline:2px solid currentColor;outline-offset:-2px}
+    .ccn-fold svg{width:12px;height:12px;transition:transform .14s ease}
+    .ccn-fold[aria-expanded=false] svg{transform:rotate(-90deg)}
+    @media (prefers-reduced-motion:reduce){.ccn-fold svg{transition:none}}
+
+    [data-ccn-pick]{user-select:none}
+    [data-ccn-pick] a{cursor:pointer !important}
+    [data-ccn-pick] a > :first-child{margin-inline-start:26px !important}
+    [data-ccn-pick] a ~ *,[data-ccn-pick] .ccn-fold{visibility:hidden !important}
+    [data-ccn-pick]::before{content:"";position:absolute;z-index:1;pointer-events:none;left:11px;top:8px;width:16px;height:16px;background:currentColor;opacity:.45;mask:${box(false)}}
+    [data-ccn-pick=on]::before,[data-ccn-pick=master]::before{opacity:1;mask:${box(true)}}
+    [data-ccn-pick=on] a,[data-ccn-pick=master] a{padding-inline-end:92px !important}
+    [data-ccn-pick=taken]{opacity:.4}[data-ccn-pick=taken] a{cursor:default !important}[data-ccn-pick=taken]::before{visibility:hidden}
+    [data-ccn-pick=on]::after,[data-ccn-pick=master]::after{position:absolute;z-index:1;pointer-events:none;right:6px;top:6px;height:20px;padding:0 7px;border-radius:6px;font-size:11px;line-height:20px}
+    [data-ccn-pick=master]::after{content:"Master";background:color-mix(in srgb,currentColor 16%,transparent)}
+    [data-ccn-pick=on]::after{content:"Make master";opacity:0}
+    [data-ccn-pick=on]:hover::after,[data-ccn-pick=on]:focus-within::after{opacity:.65}`;
+  const look = document.createElement('style'), order = document.createElement('style');
+  look.textContent = LOOK;
+
+  let picking = null;   // { group: the one being edited or null, sids: [in the order picked], master }
+  let folded = new Set(), known = new Map(), err = '';
+  chrome.storage.local.get('folded', (v) => { folded = new Set(v.folded || []); apply(); });
+
+  // ---- reading the page
+  // a session's row: the list item around its link (the class first, else the widest box that holds only this session)
+  const rowOf = (a) => {
+    const known = a.closest('[data-row-key],.df-drag-shiftable'); if (known) return known;
+    let el = a; while (el.parentElement && !el.parentElement.matches('aside,nav,[role=complementary],.dframe-sidebar,body') && el.parentElement.querySelectorAll(LINK).length === 1) el = el.parentElement;
+    return el;
+  };
+  // the box that lays the rows out: a wrapper with display:contents is not one
+  const listOf = (row) => { let el = row.parentElement; while (el?.parentElement && getComputedStyle(el).display === 'contents') el = el.parentElement; return el; };
+  const sidebar = () => document.querySelector('.dframe-sidebar') || [...document.querySelectorAll('aside,[role=complementary]')].find((e) => e.querySelector(LINK));
+  const titleOf = (a) => { const w = document.createTreeWalker(a, NodeFilter.SHOW_TEXT); while (w.nextNode()) { const t = w.currentNode.data.trim(); if (t) return t; } return ''; };
+  const rows = () => {
+    const side = sidebar(), out = new Map(); if (!side) return out;
+    for (const a of side.querySelectorAll(LINK)) {
+      const sid = sidOf(a), row = sid && rowOf(a);
+      if (row && !out.has(sid)) out.set(sid, { sid, a, row, list: listOf(row) });
+    }
+    return out;
+  };
+
+  const set = (el, k, v) => { if (v == null) { if (el.hasAttribute(k)) el.removeAttribute(k); } else if (el.getAttribute(k) !== String(v)) el.setAttribute(k, v); };
+  const TAGS = ['data-ccn-role', 'data-ccn-last', 'data-ccn-hidden', 'data-ccn-pick', 'data-ccn-order'];
+
+  // ---- drawing: from the groups and the rows on the page to attributes. Running it again changes nothing.
+  function apply() {
+    if (!look.isConnected) document.head.append(look, order);
+    const all = rows(), here = ccn.current(), want = new Map();
+    const tag = (el, k, v) => { if (!want.has(el)) want.set(el, {}); want.get(el)[k] = v; };
+    let n = 0;
+    for (const g of ccn.groups) {
+      const top = all.get(g.master);
+      // threads the page lists somewhere else (it can sort sessions into sections) stay where they are
+      const under = top ? ccn.ordered(g).slice(1).map((s) => all.get(s.id)).filter((r) => r && r.list === top.list) : [];
+      if (!under.length || !/flex|grid/.test(getComputedStyle(top.list).display)) continue;
+      for (const el of top.list.children) { if (el.querySelector(LINK)) break; tag(el, 'data-ccn-order', 'head'); }
+      const open = !folded.has(g.id) || !!picking;
+      tag(top.row, 'data-ccn-role', 'master'); tag(top.row, 'data-ccn-order', n++);
+      const shown = under.filter((r) => open || r.sid === here); // the open session is never folded away
+      for (const r of under) {
+        tag(r.row, 'data-ccn-role', 'thread'); tag(r.row, 'data-ccn-order', n++);
+        if (!shown.includes(r)) tag(r.row, 'data-ccn-hidden', '');
+        else if (r === shown.at(-1)) tag(r.row, 'data-ccn-last', '');
+      }
+      if (!picking) fold(top, g, open);
+    }
+    if (picking) for (const r of all.values()) {
+      const g = ccn.groupOf(r.sid);
+      tag(r.row, 'data-ccn-role', null); tag(r.row, 'data-ccn-last', null);
+      tag(r.row, 'data-ccn-pick', g && g.id !== picking.group?.id ? 'taken' : picking.master === r.sid ? 'master' : picking.sids.includes(r.sid) ? 'on' : 'off');
+    }
+    for (const el of document.querySelectorAll(TAGS.map((t) => `[${t}]`).join())) if (!want.has(el)) want.set(el, {});
+    for (const [el, w] of want) for (const t of TAGS) set(el, t, w[t]);
+    for (const b of document.querySelectorAll('.ccn-fold')) if (b.parentElement?.getAttribute('data-ccn-role') !== 'master') b.remove();
+    const css = '[data-ccn-order=head]{order:-10000}' + Array.from({ length: n }, (_, i) => `[data-ccn-order="${i}"]{order:${i - 9000}}`).join('');
+    if (order.textContent !== css) order.textContent = css;
+    heading(all);
+    names(all);
+    bar();
+  }
+
+  function fold(top, g, open) {
+    let b = top.row.querySelector(':scope > .ccn-fold');
+    if (!b) {
+      b = document.createElement('button'); b.type = 'button'; b.className = 'ccn-fold'; b.append(svg('M4 6l4 4 4-4'));
+      for (const t of ['pointerdown', 'mousedown', 'keydown']) b.addEventListener(t, (e) => e.stopPropagation());
+      b.addEventListener('click', (e) => {
+        e.stopPropagation(); e.preventDefault();
+        const id = b.dataset.group; if (folded.has(id)) folded.delete(id); else folded.add(id);
+        apply(); chrome.storage.local.set({ folded: [...folded] });
+      });
+      top.row.append(b);
+    }
+    set(b, 'data-group', g.id); set(b, 'aria-expanded', open);
+    const label = `${open ? 'Hide' : 'Show'} the ${g.sessions.length - 1} thread${g.sessions.length > 2 ? 's' : ''} of ${titleOf(top.a)}`;
+    set(b, 'aria-label', label); set(b, 'title', label);
+  }
+
+  // our button beside the list heading's own one ("Group and sort"): a copy of that button with our icon in it, so it looks,
+  // hovers and is sized like the page's own, now and after a redesign
+  function heading(all) {
+    const list = all.values().next().value?.list;
+    const own = list && [...list.children].filter((el) => !el.querySelector(LINK)).map((el) => [...el.querySelectorAll('button:not(.ccn-group)')].at(-1)).find(Boolean);
+    const old = document.querySelector('.ccn-group');
+    if (!own) { old?.remove(); return; }
+    let at = own; while (at.parentElement.children.length === 1) at = at.parentElement; // the button's own wrappers
+    // the page shows its heading buttons on hover; ours stays in sight until there is a first group
+    if (old && (old.nextElementSibling === at || old.nextElementSibling === own)) { set(old, 'data-first', ccn.groups.length ? null : ''); return; }
+    old?.remove();
+    const b = own.cloneNode(true);
+    for (const el of [b, ...b.querySelectorAll('*')]) for (const a of [...el.attributes]) if (/^(id|title|aria-(?!hidden).*|data-(base-ui|state|open|popup|list-menu|row-action).*)$/.test(a.name)) el.removeAttribute(a.name);
+    let icon = b; while (icon.lastElementChild) icon = icon.lastElementChild;
+    icon.textContent = ''; icon.append(svg(TREE)); icon.style.display = 'inline-flex';
+    b.classList.add('ccn-group'); b.type = 'button'; b.title = 'Group sessions'; b.setAttribute('aria-label', 'Group sessions');
+    b.addEventListener('pointerdown', (e) => e.stopPropagation());
+    b.addEventListener('click', (e) => { e.stopPropagation(); if (picking) stop(); else if (ccn.groups.length) menu(b); else start(null); });
+    set(b, 'data-first', ccn.groups.length ? null : '');
+    at.before(b);
+  }
+
+  // a session renamed on claude.ai is renamed in its group too
+  function names(all) {
+    for (const s of ccn.groups.flatMap((g) => g.sessions)) {
+      const r = all.get(s.id), t = r && titleOf(r.a);
+      if (t && t !== s.name && known.get(s.id) !== t) { known.set(s.id, t); ccn.call('/sessions/' + s.id, 'PATCH', { name: t }); }
+    }
+  }
+
+  // ---- choosing the sessions of a group, in the list itself
+  function start(group) { close(); err = ''; picking = group ? { group, sids: ccn.ordered(group).map((s) => s.id), master: group.master } : { group: null, sids: [], master: null }; apply(); }
+  function stop() { picking = null; err = ''; apply(); }
+  ccn.pick = () => { const g = ccn.groupOf(ccn.current()); start(g || null); };
+  const pickable = (e) => {
+    if (!picking) return null;
+    const row = e.composedPath().find((el) => el instanceof Element && el.hasAttribute('data-ccn-pick'));
+    return row || null;
+  };
+  // while choosing, a click on a row chooses it: the page's own handlers (open the session, drag it) do not run
+  for (const t of ['pointerdown', 'mousedown', 'auxclick', 'dragstart', 'contextmenu']) addEventListener(t, (e) => { if (pickable(e)) { e.stopImmediatePropagation(); if (t !== 'pointerdown') e.preventDefault(); } }, true);
+  addEventListener('click', (e) => {
+    const row = pickable(e); if (!row) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const a = row.querySelector(LINK), sid = a && sidOf(a), state = row.getAttribute('data-ccn-pick');
+    if (!sid || state === 'taken') return;
+    if (state === 'on' && e.detail && e.clientX > row.getBoundingClientRect().right - 92) picking.master = sid;
+    else if (picking.sids.includes(sid)) { picking.sids = picking.sids.filter((x) => x !== sid); if (picking.master === sid) picking.master = picking.sids[0] || null; }
+    else { picking.sids.push(sid); picking.master ||= sid; }
+    err = ''; apply();
+  }, true);
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || (!picking && !pop.firstChild)) return;
+    e.stopImmediatePropagation(); e.preventDefault(); if (pop.firstChild) close(); else stop();
+  }, true);
+
+  async function done() {
+    const all = rows(), p = picking, name = (sid) => (all.get(sid) && titleOf(all.get(sid).a)) || p.group?.sessions.find((s) => s.id === sid)?.name || sid;
+    const r = await ccn.call('/groups/' + (p.group?.id || 'new'), 'PUT', { master: p.master, sessions: p.sids.map((id) => ({ id, name: name(id) })) });
+    if (r.error) { err = r.error === 'no-server' ? 'Set the notes server first: click the extension icon.' : 'Not saved. Notes server: ' + r.error; apply(); return; }
+    await ccn.refreshGroups(); stop();
+  }
+
+  // ---- our own small surfaces (the bar while choosing, the menu), in a shadow root, in the sidebar's colours
+  const host = document.createElement('div'); host.id = 'claude-code-groups';
+  const root = host.attachShadow({ mode: 'open' });
+  root.innerHTML = `<style>
+    :host{all:initial}
+    .bar,.menu{position:fixed;z-index:2147483000;box-sizing:border-box;font:13px/1.4 var(--f,system-ui);color:var(--fg);background:color-mix(in srgb,var(--fg) 6%,var(--bg));
+      border:1px solid color-mix(in srgb,var(--fg) 14%,transparent);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.22)}
+    .bar{padding:10px 12px}.bar p{margin:0 0 9px}.bar .dim{opacity:.65}.bar .err{color:#e5484d}
+    .bar b{font-weight:600;word-break:break-word}
+    .btns{display:flex;gap:6px;justify-content:flex-end}
+    button{all:unset;box-sizing:border-box;cursor:pointer;border-radius:8px}
+    button:focus-visible{outline:2px solid var(--fg);outline-offset:1px}
+    .btns button{padding:4px 11px}.btns button:hover{background:color-mix(in srgb,var(--fg) 10%,transparent)}
+    .btns .go{background:var(--fg);color:var(--bg)}.btns .go:hover{background:color-mix(in srgb,var(--fg) 88%,var(--bg))}
+    .btns .go[disabled]{opacity:.35;cursor:default}
+    .menu{padding:5px;min-width:200px;max-width:280px}
+    .menu button{display:block;width:100%;padding:6px 9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .menu button:hover,.menu button:focus-visible{background:color-mix(in srgb,var(--fg) 10%,transparent);outline:none}
+    .menu .h{padding:6px 9px 2px;font-size:11.5px;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .menu hr{border:0;border-top:1px solid color-mix(in srgb,var(--fg) 12%,transparent);margin:5px 4px}
+  </style><div class="b"></div><div class="m"></div>`;
+  const strip = root.querySelector('.b'), pop = root.querySelector('.m');
+  let stripHtml = '';
+  // the page behind the sidebar can be transparent: take the first real background going up
+  function paint(side) {
+    if (!host.isConnected) document.documentElement.append(host);
+    let el = side, bg = ''; while (el && (!bg || /^(transparent|rgba\(.*, 0\))$/.test(bg))) { bg = getComputedStyle(el).backgroundColor; el = el.parentElement; }
+    const s = getComputedStyle(side); host.style.setProperty('--fg', s.color); host.style.setProperty('--bg', bg || '#fff'); host.style.setProperty('--f', s.fontFamily);
+  }
+  function bar() {
+    const side = picking && sidebar();
+    if (!side) { if (stripHtml) { strip.innerHTML = stripHtml = ''; } return; }
+    paint(side);
+    const all = rows(), n = picking.sids.length, m = all.get(picking.master);
+    const name = m ? titleOf(m.a) : picking.group?.sessions.find((s) => s.id === picking.master)?.name;
+    const html = `<div class="bar" role="dialog" aria-label="Group sessions">
+      ${err ? `<p class="err">${ccn.esc(err)}</p>` : n === 0 ? '<p>Pick the sessions that go together. <span class="dim">The first one is the master.</span></p>'
+        : `<p><b>${ccn.esc(name || '')}</b> <span class="dim">${n === 1 ? 'is the master. Now pick its threads.' : `with ${n - 1} thread${n > 2 ? 's' : ''}`}</span></p>`}
+      <div class="btns"><button class="no">Cancel</button><button class="go" ${n < 2 ? 'disabled' : ''}>${picking.group ? 'Save' : 'Group'}</button></div></div>`;
+    if (html !== stripHtml) {
+      strip.innerHTML = stripHtml = html;
+      strip.querySelector('.no').onclick = stop;
+      strip.querySelector('.go').onclick = () => { if (picking?.sids.length >= 2) done(); };
+    }
+    const r = side.getBoundingClientRect(), b = strip.firstChild;
+    b.style.left = r.left + 8 + 'px'; b.style.width = Math.max(200, r.width - 16) + 'px'; b.style.bottom = innerHeight - r.bottom + 52 + 'px';
+  }
+  const close = () => { pop.innerHTML = ''; };
+  function menu(at) {
+    if (pop.firstChild) return close();
+    const side = sidebar(); if (!side) return; paint(side);
+    pop.innerHTML = `<div class="menu" role="menu">${ccn.groups.map((g) => `<div class="h">${ccn.esc(ccn.nameOf(g.master))}</div>
+      <button role="menuitem" data-edit="${ccn.esc(g.id)}">Edit group</button><button role="menuitem" data-drop="${ccn.esc(g.id)}">Ungroup</button>`).join('<hr>')}<hr><button role="menuitem" data-new="1">New group</button></div>`;
+    const r = at.getBoundingClientRect(), m = pop.firstChild; m.style.left = Math.max(8, r.left) + 'px'; m.style.top = r.bottom + 4 + 'px';
+    m.onclick = async (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      close();
+      if (b.dataset.drop) { await ccn.call('/groups/' + b.dataset.drop, 'DELETE'); await ccn.refreshGroups(); }
+      else start(b.dataset.edit ? ccn.groups.find((g) => g.id === b.dataset.edit) : null);
+    };
+    m.querySelector('button').focus();
+  }
+  addEventListener('pointerdown', (e) => { if (pop.firstChild && !e.composedPath().includes(host)) close(); }, true);
+  addEventListener('resize', () => { close(); if (picking) bar(); });
+
+  // ---- following the page: React redraws the list when it likes; tags go back before the browser paints
+  let watched = null, path = '';
+  // If the page and this file ever undo each other's work in a loop, this file lets go: the list stays the page's.
+  let runs = 0, since = 0, off = false;
+  const safe = () => {
+    if (off) return;
+    if (Date.now() - since > 1000) { since = Date.now(); runs = 0; }
+    if (++runs > 300) { off = true; seen.disconnect(); picking = null; look.remove(); order.remove(); console.warn('claude-code-notes: session groups are off on this page, its list keeps changing'); return; }
+    try { apply(); } catch (e) { console.debug('claude-code-notes: sidebar', e); }
+  };
+  const seen = new MutationObserver(safe);
+  function follow() {
+    const side = sidebar();
+    if (side !== watched) { seen.disconnect(); watched = side; if (side) seen.observe(side, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] }); safe(); }
+    if (location.pathname !== path) { path = location.pathname; safe(); }
+  }
+  ccn.onGroups(safe);
+  follow(); setInterval(follow, 400);
+})();

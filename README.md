@@ -1,42 +1,58 @@
 # Claude Code Notes
 
-Sticky notes pinned to a Claude Code session, shown on the session's page on claude.ai.
+Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions that belong together.
 
-Claude adds a note when something must not be forgotten. You see it on the page until it is closed.
-Close or edit one, and Claude hears it in the conversation within seconds.
+- **Notes.** Claude pins what must not be forgotten; you add your own, by typing or by voice. They stay on the session's page until closed.
+- **Groups.** Pick the sessions that go together, in claude.ai's own session list, and say which one is the master. Its threads sit under it, like a tree.
+- **Send a note.** Hand a note to any session of the group. It starts working on it, and its answer comes back into the same note: done, not done, or a question you answer right there.
 
-![notes on a session page](docs/screenshot.png)
-
-## Parts
-
-| | |
-|---|---|
-| `server/` | Notes per session id, no dependencies. `node server/server.mjs` (port 8260, `127.0.0.1`). |
-| `extension/` | Chrome extension. A card on every `claude.ai/code/session_…` page: add, edit (click), close (✕), minimise, drag. |
-| `mod/` | Claude Code mod for the session. Gives Claude a `note` tool, puts the notes in its system prompt, relays your changes as a message. |
-| `test/e2e.cjs` | The real extension on a stand-in session page against the real server. |
+![a group in the sidebar, and a note one of its sessions finished](docs/screenshot.png)
 
 ## Setup
 
-1. Run the server on the machine the session runs on, and make it reachable from your browser privately, e.g. `tailscale serve --bg --tcp 8260 tcp://127.0.0.1:8260`.
-2. Chrome → `chrome://extensions` → Developer mode → **Load unpacked** → `extension/`. Click its icon and set the server, e.g. `http://<machine>.<tailnet>.ts.net:8260`.
-3. Load the mod in the session: `--plugin-dir mod/`, or copy `mod/` into the session's mods folder.
+1. **Server**, on the machine the sessions run on: `node server/server.mjs` (port 8260, on `127.0.0.1`, no dependencies). To use it from another computer, share it privately, e.g. `tailscale serve --bg --tcp 8260 tcp://127.0.0.1:8260`.
+2. **Extension**: Chrome → `chrome://extensions` → Developer mode → **Load unpacked** → `extension/`. Click its icon and set the server, e.g. `http://<machine>.<tailnet>.ts.net:8260`.
+3. **Mod**, in each session: set `CLAUDE_CODE_PLUGIN_DIRS=<this repo>/mod`, or start Claude Code with `--plugin-dir mod/`.
+
+## Using it
+
+**Where the notes are.** At the bottom of the session list, in the activity panel, or floating anywhere on the page: the button at the top right of the notes switches. They use the page's own fonts and colours, light or dark.
+
+**Group sessions.** Click the tree button beside the list's heading. Click the sessions that go together; the first is the master, and "Make master" on another moves it. Then *Group*. The arrow on the master folds its threads. The same button edits a group or undoes it.
+
+![choosing the sessions of a group](docs/grouping.png)
+
+**Send a note.** The paper plane, on a note or beside the text box, lists the sessions of the group. A filled dot means the session is online; one that is offline gets the note when it is back.
+
+| On the note | Means |
+|---|---|
+| sent, in the queue | the session has it, and starts when it finishes what it is doing |
+| working on it | it started |
+| needs your answer | it asked something: type the answer in the note |
+| done ✓ / not done | finished, with a line on what was done or why not |
+
+A note you only pin starts nothing: Claude sees it in its context the next time you talk.
+A note sent elsewhere stays out of the context of the session it was written on.
 
 ## How it flows
 
 ```
-Claude ──note tool──▶ mod ──HTTP──▶ server ◀──HTTP── extension ◀── you
-                       ▲                │
-                       └── your changes (events, polled every 4 s) → message to Claude
+you ──▶ extension ──HTTP──▶ server ◀──HTTP── mod ◀──▶ Claude, in each session
+          card + sidebar     notes, groups     note tool, sent notes as prompts
 ```
 
-Notes are keyed by the claude.ai session id (`session_…`), which the mod reads from the session itself.
-Only your changes become events; Claude already knows its own.
+Notes are kept per claude.ai session id (`session_…`), as plain JSON in `data/`. A sent note is one record, shown on both pages.
+
+**The session list stays claude.ai's.** Nothing in it is moved or rewritten: rows get an attribute, a stylesheet draws the tree, and two small buttons are added. If the page changes and the rows are not recognised, the list looks as it always did.
+
+**A sent note makes a session work**, so the server only listens on this machine and refuses requests that come from web pages. For more, set `NOTES_TOKEN` on the server and in the extension's options; the mod does not send one yet, so use it only with notes you do not need sessions to read. If you reach the server by a host name that is not `localhost`, an IP or `*.ts.net`, list it in `NOTES_HOSTS`.
 
 ## Test
 
 ```
-node test/e2e.cjs        # needs playwright and a Chrome that loads unpacked extensions (Chrome for Testing)
+node test/e2e.cjs        # needs playwright and a Chrome that loads unpacked extensions (Chrome for Testing; CHROME=<path>)
 ```
+
+The real extension, on a stand-in page with claude.ai's own structure, against the real server on a spare port.
 
 MIT

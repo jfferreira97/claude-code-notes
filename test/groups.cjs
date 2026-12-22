@@ -1,0 +1,108 @@
+// Sessions are grouped in the sidebar; a note is sent to one, which works on it, asks, is answered and finishes; the group is
+// edited and undone; no other web page can reach the server. SHOTS=<folder> takes the pictures there instead of docs/.
+const path = require('path');
+const shots = process.env.SHOTS || path.join(__dirname, '..', 'docs');
+const A = 'session_e2eA', B = 'session_e2eB', C = 'session_e2eC';
+require('./harness.cjs')(async ({ ctx, ok, raw, as, SERVER, SID }) => {
+  await as(SID)('/notes', 'POST', { text: 'In 2 days: check how the new checkout did', by: 'claude' });
+  const page = await ctx.newPage();
+  await page.goto('https://claude.ai/code/' + SID);
+  const card = page.locator('#claude-code-notes .card');
+  await card.waitFor();
+  const names = { [SID]: 'Shop (master)', [A]: 'Backend', [B]: 'Mobile app', [C]: 'Untitled experiment' };
+  const seed = [C, A, SID, B].map((id) => ({ id, name: names[id] })); // the master is not first on purpose
+  await page.evaluate((s) => { sessions = s; render(); }, seed);
+  const row = (sid) => page.locator(`[data-row-key="code:${sid}"]`);
+  // the sessions as the eye reads them, top to bottom
+  const seen = () => page.evaluate(() => [...document.querySelectorAll('[data-row-key^="code:"]')].filter((r) => r.offsetHeight).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((r) => r.querySelector('a').getAttribute('href').slice(6)).join());
+  const bar = page.locator('#claude-code-groups .bar');
+  const before = await seen();
+
+  await page.locator('.ccn-group').click();
+  ok(await bar.isVisible() && await bar.locator('.go').isDisabled(), 'the button beside the heading starts choosing');
+  await row(A).locator('a').click();
+  await row(SID).locator('a').click();
+  await row(B).locator('a').click();
+  ok(await page.evaluate(() => opened.length) === 0, 'choosing a session does not open it');
+  ok(await row(A).getAttribute('data-ccn-pick') === 'master', 'the first one picked is the master');
+  const b = await row(SID).boundingBox();
+  await page.mouse.move(b.x + b.width - 30, b.y + 14);
+  await page.mouse.click(b.x + b.width - 30, b.y + 14);
+  ok(await row(SID).getAttribute('data-ccn-pick') === 'master' && await row(A).getAttribute('data-ccn-pick') === 'on', '"Make master" moves it');
+  await page.screenshot({ path: path.join(shots, 'grouping.png'), clip: { x: 0, y: 0, width: 420, height: 700 } });
+  await bar.locator('.go').click();
+  await page.locator('[data-ccn-role=master]').waitFor({ timeout: 5000 });
+  const tree = [SID, A, B, C].join();
+  ok(await seen() === tree, 'the threads sit under the master, the rest below');
+  const g = (await (await raw('/groups')).json())[0];
+  ok(g.master === SID && g.sessions.length === 3 && g.sessions[0].name && g.sessions.some((s) => s.name === 'Backend'), 'the group is on the server, with the names');
+
+  await page.evaluate(() => render());
+  await page.waitForTimeout(50);
+  ok(await seen() === tree && await page.locator('.ccn-fold').count() === 1 && await page.locator('.ccn-group').count() === 1, 'the tree survives the page redrawing its list');
+  await page.locator('.ccn-fold').click();
+  ok(await seen() === [SID, C].join() && await page.evaluate(() => opened.length) === 0, 'folds, without opening the session');
+  await page.locator('.ccn-fold').click();
+  await row(B).locator('a').click(); await page.waitForTimeout(500);
+  ok(await page.evaluate(() => opened.join()) === '/code/' + B, 'a thread opens as always');
+  await page.locator('.ccn-fold').click();
+  ok(await seen() === [SID, B, C].join(), 'the open session is never folded away');
+  await page.locator('.ccn-fold').click();
+  await row(SID).locator('a').click();
+  await page.evaluate((id) => { sessions.find((s) => s.id === id).name = 'Backend API'; render(); }, A);
+  await page.waitForTimeout(600);
+  ok((await (await raw('/groups')).json())[0].sessions.some((s) => s.name === 'Backend API'), 'a renamed session is renamed in the group');
+
+  // ---- sending
+  await as(A)('/inbox'); // the backend session is online
+  await page.waitForTimeout(5200);
+  await card.locator('.add textarea').fill('Add a health check to the API');
+  await card.locator('.add .go').click();
+  const to = page.locator('#claude-code-notes-menu .to');
+  ok(await to.locator('button').count() === 3 && /Shop.*master/.test(await to.locator('button').first().innerText().then((t) => t.replace(/\s+/g, ' '))), 'the list to send to: master first, then the threads');
+  await page.screenshot({ path: path.join(shots, 'send.png') });
+  await to.getByText('Backend API').click();
+  await page.waitForTimeout(500);
+  const [n] = await as(A)('/inbox');
+  ok(n?.text === 'Add a health check to the API' && n.from === SID, 'the session gets the note in its inbox');
+  ok(!(await as(SID)('/events?after=0')).events.some((e) => e.note.id === n.id), 'and the session it was written on is not told');
+  const li = card.locator(`li[data-id="${n.id}"]`);
+  await as(A)(`/notes/${n.id}/state`, 'POST', { state: 'working' });
+  await li.getByText('Backend API · working on it').waitFor({ timeout: 6000 });
+  ok((await as(A)('/inbox')).length === 0, 'a note being worked on is not handed over twice');
+  await as(A)(`/notes/${n.id}/state`, 'POST', { state: 'question', text: 'Should it check the database too?' });
+  await li.locator('.reply').waitFor({ timeout: 6000 });
+  ok(await li.getByText('Should it check the database too?').isVisible(), 'its question shows in the note');
+  await li.locator('.reply').click(); await page.keyboard.type('Yes, and the'); await page.waitForTimeout(4500); await page.keyboard.type(' queue');
+  ok(await li.locator('.reply').inputValue() === 'Yes, and the queue', 'the answer being typed survives a refresh');
+  await page.keyboard.press('Enter'); await page.waitForTimeout(500);
+  const [again] = await as(A)('/inbox');
+  ok(again?.sent.thread.at(-1).text === 'Yes, and the queue', 'the answer goes back to the session');
+  await as(A)(`/notes/${n.id}/state`, 'POST', { state: 'done', text: 'Added GET /health: it checks the database and the queue.' });
+  await li.getByText('done ✓').waitFor({ timeout: 6000 });
+  ok(await li.locator('.more').isVisible(), 'the note says it is done, and what was done');
+  await page.evaluate(() => { document.activeElement?.blur(); });
+  await page.screenshot({ path: path.join(shots, 'screenshot.png') });
+  await page.evaluate(() => document.documentElement.classList.add('light'));
+  await page.waitForTimeout(700);
+  ok(await li.locator('.txt').first().evaluate((e) => /^rgba?\(11, 11, 11/.test(getComputedStyle(e).color)), 'the notes follow the page to its light theme');
+  await page.screenshot({ path: path.join(shots, 'light.png') });
+  await page.goto('https://claude.ai/code/' + A); await page.evaluate((s) => { sessions = s; render(); }, seed);
+  await card.getByText('from Shop (master) · done ✓').waitFor({ timeout: 6000 });
+  ok(true, 'the same note shows on the page of the session it went to');
+
+  // ---- editing the group, ungrouping
+  await page.locator('.ccn-group').click();
+  await page.locator('#claude-code-groups .menu').getByText('Edit group').click();
+  await row(C).locator('a').click(); await bar.locator('.go').click(); await page.waitForTimeout(600);
+  ok((await (await raw('/groups')).json())[0].sessions.length === 4, 'a session joins the group later');
+  await page.locator('.ccn-group').click();
+  await page.locator('#claude-code-groups .menu').getByText('Ungroup').click(); await page.waitForTimeout(600);
+  ok(await seen() === before && await page.locator('[data-ccn-role],[data-ccn-order],.ccn-fold').count() === 0, 'ungrouping puts the list back as it was');
+
+  // ---- no other web page can make a session work
+  const evil = { origin: 'https://evil.example' };
+  ok((await raw('/groups', 'GET', undefined, evil)).status === 403 && (await raw(`/s/${SID}/notes`, 'POST', { text: 'x', to: SID }, evil)).status === 403, 'another site is refused');
+  const rebound = await new Promise((done) => require('http').get(SERVER + '/groups', { agent: false, headers: { host: 'evil.example' } }, (r) => { r.resume(); r.on('end', () => done(r.statusCode)); }));
+  ok(rebound === 403, 'a domain pointed at the server is refused');
+});

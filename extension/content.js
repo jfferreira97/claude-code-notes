@@ -1,56 +1,116 @@
-// Claude Code Notes: a small sticky-note card on every claude.ai/code/session_… page.
+// Claude Code Notes: the notes of the session, on every claude.ai/code/session_… page. They live in the session list, in the
+// activity panel, or float over the page (the button in their heading), in the page's own fonts and colours.
 // The notes belong to that session. Closing or editing one is logged by the server, and the session's mod tells Claude.
+// A note can also be sent to a session of the group (see sidebar.js): that session starts working on it, and its answer
+// comes back into the same note.
 (() => {
   const POLL_MS = 4000;
   let sid = null, notes = [], open = true, err = '', editing = null, timer = null, loaded = false;
 
-  const call = (path, method, body) => new Promise((ok) => {
-    try { chrome.runtime.sendMessage({ path, method, body }, (r) => ok(r || { error: chrome.runtime.lastError?.message || 'no answer' })); }
-    catch (e) { ok({ error: 'extension reloaded, refresh the page' }); }
-  });
+  const { call, esc } = ccn;
 
-  // ---- the card, in a shadow root so claude.ai's styles and ours never mix
-  const host = document.createElement('div');
-  host.id = 'claude-code-notes';
-  const root = host.attachShadow({ mode: 'open' });
-  root.innerHTML = `<style>
-    :host{all:initial}
-    .card{position:fixed;z-index:2147483000;width:260px;box-sizing:border-box;display:flex;flex-direction:column;min-width:180px;min-height:90px;font:12.5px/1.35 ui-sans-serif,system-ui,sans-serif;color:#2b2615;
-      background:#fff6c7;border:1px solid #e9d77a;border-radius:10px;box-shadow:0 6px 22px rgba(0,0,0,.18);overflow:hidden}
-    .head{display:flex;align-items:center;gap:6px;padding:6px 8px;background:#fde98a;cursor:move;user-select:none;font-weight:600}
-    .head .t{flex:1}.head button{all:unset;cursor:pointer;padding:0 4px;opacity:.7}.head button:hover{opacity:1}
-    ul{list-style:none;margin:0;padding:4px 0;max-height:46vh;overflow:auto;flex:1}
-    .card.sized ul{max-height:none}.card.sized .empty{flex:1}
+  // ---- the look: the page's own design tokens (copied from it, so light, dark and a changed theme follow), with plain fallbacks
+  const TOKENS = { fg: ['text-primary', 'CanvasText'], fg2: ['text-secondary', 'color-mix(in srgb,CanvasText 60%,transparent)'], ph: ['text-placeholder', 'color-mix(in srgb,CanvasText 45%,transparent)'],
+    line: ['border-line', 'color-mix(in srgb,CanvasText 14%,transparent)'], hover: ['bg-neutral-hover', 'color-mix(in srgb,CanvasText 8%,transparent)'], fill: ['bg-neutral', 'color-mix(in srgb,CanvasText 5%,transparent)'],
+    surface: ['surface-3', 'Canvas'], solid: ['fill-primary', 'CanvasText'], page: ['page-bg', 'Canvas'], accent: ['text-accent', '#2f7de1'], good: ['text-success', '#2f9e44'], warn: ['text-warning', '#d9822b'], bad: ['text-danger', '#e5484d'],
+    shadow: ['shadow-lg', '0 12px 28px -2px rgba(0,0,0,.24)'], sans: ['font-sans', 'ui-sans-serif,system-ui,sans-serif'], mono: ['font-mono', 'ui-monospace,monospace'] };
+  const icon = (d, w = 16) => `<svg viewBox="0 0 16 16" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${d}"/></svg>`;
+  const PLANE = icon('M14 2 7.2 8.8M14 2 9.6 14 7.2 8.8 2 6.4Z'), CROSS = icon('M4 4l8 8M12 4l-8 8'), MINUS = icon('M3.5 8h9'), DOWN = icon('M4 6l4 4 4-4', 12), TICK = icon('M3.5 8.5l3 3 6-7', 14),
+    MIC = icon('M8 1.8a2 2 0 0 1 2 2v3.7a2 2 0 0 1-4 0V3.8a2 2 0 0 1 2-2ZM3.8 7.4a4.2 4.2 0 0 0 8.4 0M8 11.6v2.6'), PIN = icon('M9.8 1.9l4.3 4.3-2.4.7-2.5 2.5.1 3-1 1-5.7-5.7 1-1 3 .1 2.5-2.5ZM5.4 10.6 2 14'),
+    LEFT = icon('M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM6.5 2.5v11'), RIGHT = icon('M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM9.5 2.5v11'),
+    FLOAT = icon('M8.5 2.5h-5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-5M10.5 2.5h3v3M13.5 2.5 8 8');
+  const STYLE = `<style>
+    :host{all:initial}:host(.dock){display:block;box-sizing:border-box;flex:none;width:100%;min-width:0}:host(.right){padding:0 6px}
+    *{box-sizing:border-box}
+    .card,.pill,.menu{font:400 13px/18px var(--sans);font-variation-settings:var(--axes);color:var(--fg);-webkit-font-smoothing:antialiased}
+    button{all:unset;box-sizing:border-box;cursor:pointer}button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+    .card{display:flex;flex-direction:column;position:relative}
+    .card.float{position:fixed;z-index:2147483000;width:300px;min-width:220px;min-height:90px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
+    .card.dock{border-top:1px solid var(--line);padding-bottom:4px}
+    .head{display:flex;align-items:center;gap:2px;height:36px;flex:none;padding:0 6px 0 12px;user-select:none}
+    .float .head{cursor:move}.dock .head{padding-left:10px}
+    .head .t{flex:1;min-width:0;display:flex;align-items:center;gap:6px;font-size:12px;font-variation-settings:var(--strong);font-weight:500;color:var(--fg2)}
+    .head .t b{font-weight:inherit;color:var(--ph)}.head .t.fold{cursor:pointer}.head .t.fold:hover{color:var(--fg)}
+    .head .t svg{transition:transform .14s ease}.shut .head .t svg{transform:rotate(-90deg)}
+    @media (prefers-reduced-motion:reduce){.head .t svg{transition:none}}
+    .ib{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;color:var(--fg2)}.ib:hover,.ib.on{background:var(--hover);color:var(--fg)}
+    ul{list-style:none;margin:0;padding:0 6px;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent;scrollbar-gutter:stable}
+    .card:hover ul,ul:focus-within{scrollbar-color:var(--line) transparent}
+    .float ul{max-height:46vh}.float.sized ul{max-height:none}.float.sized .empty{flex:1}.dock ul{padding:0 0 0 2px}
+    li{position:relative;padding:7px 8px;border-radius:8px}li:hover,li:focus-within{background:var(--fill)}li + li{margin-top:1px}
+    .txt{white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;padding-right:46px}
+    li:not(.full) .txt:not([contenteditable]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
+    .txt[contenteditable]{outline:1px solid var(--accent);outline-offset:4px;border-radius:4px;padding-right:0}
+    .meta{display:flex;gap:6px;font-size:11px;line-height:16px;color:var(--ph);margin-top:2px;white-space:nowrap}
+    .meta .nid{font-family:var(--mono);cursor:text;user-select:all;-webkit-user-select:all}.nid.ok{color:var(--good)}
+    .lnk{color:var(--fg2);font-size:12px}.lnk:hover{color:var(--fg);text-decoration:underline}.exp[hidden]{display:none}
+    .acts{position:absolute;top:4px;right:4px;display:flex;opacity:.55}li:hover .acts,li:focus-within .acts{opacity:1}
+    .ask{position:absolute;top:4px;right:4px;display:flex;gap:2px;align-items:center;font-size:12px;background:var(--surface);border-radius:8px;padding-left:8px}
+    .ask button,.undo button{padding:3px 8px;border-radius:6px;font-weight:500;font-variation-settings:var(--strong)}.ask button:hover,.undo button:hover{background:var(--hover)}.ask .yes{color:var(--bad)}
+    .sent{margin-top:6px;padding-left:10px;border-left:2px solid var(--line);font-size:12.5px;line-height:17px;--c:var(--fg2)}
+    .sent.working{--c:var(--accent)}.sent.done{--c:var(--good)}.sent.question{--c:var(--warn)}.sent.notdone{--c:var(--bad)}
+    .sent.done,.sent.question,.sent.notdone,.sent.working{border-left-color:color-mix(in srgb,var(--c) 55%,transparent)}
+    .sent .st{font-size:12px;font-weight:500;font-variation-settings:var(--strong);color:var(--c)}
+    .sent .say{margin-top:3px;white-space:pre-wrap;overflow-wrap:anywhere}.sent .say.me{color:var(--fg2)}
+    .field{border:1px solid var(--line);border-radius:10px;background:var(--fill)}.field:focus-within{border-color:color-mix(in srgb,var(--fg) 30%,transparent)}
+    textarea{all:unset;display:block;box-sizing:border-box;width:100%;padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent;cursor:text}
+    textarea::placeholder{color:var(--ph)}.sent .field{margin-top:6px;border-radius:8px}.sent textarea{padding:4px 8px}
+    .add{flex:none;padding:6px 8px 8px;position:relative}.dock .add{padding:6px 2px 4px}
+    .add textarea{min-height:30px}.add .row{display:flex;align-items:center;padding:0 4px 4px}.add .row .sp{flex:1}
+    .add .grip{position:absolute;left:0;right:0;top:0;height:7px;cursor:ns-resize}.add .grip:hover::after{content:"";position:absolute;left:50%;top:2px;width:28px;height:3px;margin-left:-14px;border-radius:2px;background:var(--line)}
+    .lang{font-size:11px;color:var(--ph);padding:3px 5px;border-radius:6px}.lang:hover{background:var(--hover);color:var(--fg)}
+    .mic.on{color:var(--bad);animation:rec 1.2s infinite}@keyframes rec{50%{opacity:.4}}
+    .add .go.ready{background:var(--solid);color:var(--page)}
+    .hint{font-size:11px;color:var(--ph);padding:0 6px}
+    .undo{flex:none;display:flex;align-items:center;gap:8px;margin:4px 8px 0;padding:3px 4px 3px 10px;border-radius:8px;background:var(--hover);font-size:12px}.undo span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .empty,.err{padding:2px 14px 6px;color:var(--ph)}.err{color:var(--bad)}.dock .empty,.dock .err{padding-left:10px}
     .rz{position:absolute;z-index:2}.rz.l,.rz.r{top:0;bottom:0;width:6px;cursor:ew-resize}.rz.l{left:0}.rz.r{right:0}
-    .rz.t,.rz.b{left:0;right:0;height:6px;cursor:ns-resize}.rz.t{top:0}.rz.b{bottom:0}
-    .rz.tl,.rz.tr,.rz.bl,.rz.br{width:14px;height:14px;z-index:3}.rz.tl{top:0;left:0;cursor:nwse-resize}.rz.br{bottom:0;right:0;cursor:nwse-resize}
+    .rz.t,.rz.b{left:0;right:0;height:5px;cursor:ns-resize}.rz.t{top:0}.rz.b{bottom:0}
+    .rz.tl,.rz.tr,.rz.bl,.rz.br{width:12px;height:12px;z-index:3}.rz.tl{top:0;left:0;cursor:nwse-resize}.rz.br{bottom:0;right:0;cursor:nwse-resize}
     .rz.tr{top:0;right:0;cursor:nesw-resize}.rz.bl{bottom:0;left:0;cursor:nesw-resize}
-    li{display:flex;gap:6px;align-items:flex-start;padding:5px 8px;border-bottom:1px dashed #ead98f}
-    li:last-child{border-bottom:0}
-    .txt{flex:1;white-space:pre-wrap;word-break:break-word;cursor:text}
-    .txt[contenteditable]{outline:1px solid #d1b93c;background:#fffbe3;border-radius:3px;padding:1px 2px}
-    .meta{display:block;font-size:10.5px;opacity:.55;margin-top:2px}
-    .x{all:unset;cursor:pointer;opacity:.45;padding:0 2px;font-size:13px}.x:hover{opacity:1;color:#b3261e}
-    .ask{display:flex;gap:6px;align-items:center;font-size:11.5px;white-space:nowrap}
-    .ask button,.undo button{all:unset;cursor:pointer;padding:1px 7px;border-radius:5px;font-weight:600}
-    .ask .yes{background:#b3261e;color:#fff}.ask .no{background:#efe0a0}
-    .undo{display:flex;align-items:center;gap:8px;padding:5px 8px;background:#2b2615;color:#fff6c7;font-size:11.5px}
-    .undo span{flex:1}.undo button{background:#fde98a;color:#2b2615}
-    .add{display:flex;flex-direction:column;border-top:1px solid #ead98f}
-    .add .grip{height:7px;cursor:ns-resize;background:linear-gradient(#ead98f,#ead98f) center/28px 2px no-repeat}
-    .add textarea{all:unset;box-sizing:border-box;width:100%;padding:4px 8px 6px;font:inherit;white-space:pre-wrap;word-break:break-word;overflow:auto;min-height:30px}
-    .add textarea::placeholder{color:#a3955a}
-    .add .hint{font-size:10px;opacity:.5;padding:0 8px 4px;text-align:right}
-    .add .row{display:flex;align-items:flex-start}.add .row textarea{flex:1}
-    .add .mic{all:unset;cursor:pointer;padding:4px 4px 0;opacity:.55;font-size:13px}.add .mic:hover{opacity:1}
-    .add .mic.on{opacity:1;animation:rec 1s infinite}@keyframes rec{50%{opacity:.35}}
-    .add .lang{all:unset;cursor:pointer;font:600 9.5px ui-monospace,monospace;opacity:.5;padding:7px 8px 0 0}.add .lang:hover{opacity:1}
-    .nid{cursor:text;user-select:all;-webkit-user-select:all}.nid.ok{opacity:1;font-weight:600}
-    .empty,.err{padding:6px 8px;opacity:.6}.err{color:#b3261e;opacity:.9}
-    .pill{position:fixed;z-index:2147483000;font:600 12px system-ui;background:#fde98a;color:#2b2615;border:1px solid #e9d77a;
-      border-radius:999px;padding:4px 10px;cursor:pointer;box-shadow:0 3px 12px rgba(0,0,0,.18)}
-  </style><div class="wrap"></div>`;
-  const wrap = root.querySelector('.wrap');
+    .pill{position:fixed;z-index:2147483000;display:flex;align-items:center;gap:6px;height:28px;padding:0 10px;font-size:12px;background:var(--surface);border:1px solid var(--line);border-radius:999px;cursor:pointer;box-shadow:var(--shadow)}
+    .menu{position:fixed;z-index:2147483001;width:240px;max-height:50vh;overflow-y:auto;padding:5px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+    .menu .h{padding:4px 8px 5px;font-size:12px;color:var(--fg2)}
+    .menu button{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border-radius:7px}.menu button:hover,.menu button:focus-visible{background:var(--hover);outline:none}
+    .menu .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.menu .r{font-size:11px;color:var(--ph);display:flex}
+    .menu i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--good)}.menu .off i{background:none;box-shadow:inset 0 0 0 1.5px var(--ph)}.menu .thread{padding-left:22px}
+  </style>`;
+  // the notes, and the menus they open (apart, on the page itself: a panel would cut a menu off), each in a shadow root so
+  // claude.ai's styles and ours never mix
+  const mk = (id, inner) => { const h = document.createElement('div'); h.id = id; const r = h.attachShadow({ mode: 'open' }); r.innerHTML = STYLE + inner; return [h, r]; };
+  const [host, root] = mk('claude-code-notes', '<div class="wrap"></div>'), [popHost, pop] = mk('claude-code-notes-menu', '<div class="tos"></div>');
+  const wrap = root.querySelector('.wrap'), tos = pop.querySelector('.tos');
+  // what is done in the notes is not the page's business (its shortcuts, its drag and drop, its focus rules)
+  for (const t of ['pointerdown', 'mousedown', 'click', 'dblclick', 'keydown', 'keyup', 'keypress', 'paste']) for (const h of [host, popHost]) h.addEventListener(t, (e) => e.stopPropagation());
+  function theme() {
+    const c = getComputedStyle(document.querySelector('.cds-root') || document.body), axes = getComputedStyle(document.body).fontVariationSettings || 'normal';
+    for (const h of [host, popHost]) {
+      for (const [k, [name, none]] of Object.entries(TOKENS)) { const v = c.getPropertyValue('--cds-' + name).trim() || none; if (h.style.getPropertyValue('--' + k) !== v) h.style.setProperty('--' + k, v); }
+      h.style.setProperty('--axes', axes); h.style.setProperty('--strong', /"wght" \d+/.test(axes) ? axes.replace(/"wght" \d+/, '"wght" 480') : axes);
+      h.style.colorScheme = c.colorScheme;
+    }
+  }
+
+  // ---- where the notes are: 'left' (the session list), 'right' (the activity panel) or 'float'
+  let mode = 'left', dockH = 340, peek = false, shape = '';
+  // the panel's own box is a flex column: the notes are one more item in it, so the page makes the room by itself
+  const seat = () => {
+    const foot = mode === 'left' && document.querySelector('.dframe-sidebar .df-bottom-tray'), side = mode === 'right' && document.querySelector('[data-epitaxy-rail-column] aside');
+    const parent = foot ? foot.parentElement : side || null;
+    return parent && parent.offsetWidth > 120 && parent.getBoundingClientRect().right > 60 ? { parent, before: foot || null } : null;
+  };
+  // puts the notes where they belong now, and says whether that changed. A closed panel leaves the small pill on the page.
+  function mount() {
+    const at = seat(), parent = at?.parent || document.documentElement, is = at ? 'dock' : mode === 'float' ? 'float' : peek ? 'float' : 'pill';
+    if (at) peek = false;
+    if (host.parentElement !== parent || (at && host.nextElementSibling !== at.before)) { parent.insertBefore(host, at?.before || null); typing = busy = false; editing = null; draftSel = null; }
+    if (!popHost.isConnected) document.documentElement.append(popHost);
+    host.classList.toggle('dock', !!at); host.classList.toggle('right', !!at && mode === 'right');
+    const now = is + mode, changed = now !== shape; shape = now;
+    if (changed) lastHtml = '';
+    return { is, changed };
+  }
+  const replies = new Map(), replying = new Set(), full = new Set(); // typed under a note; finished notes opened for a reply; long notes shown whole
   let pos = { right: 18, top: 70 }, busy = false, asking = null;
   // what is being typed in "Add a note…": kept across redraws (the card redraws every few seconds, which used to wipe it)
   let draft = '', draftH = 0, draftSel = null, typing = false, lastHtml = '';
@@ -60,7 +120,7 @@
   const shown = () => notes.filter((n) => !closing.has(n.id));
   // dictation (Chrome's Web Speech API): words go into "Add a note…"; language toggles PT / EN
   let rec = null, recBase = '', micLang = 'pt-PT', finishEdit = null;
-  chrome.storage.local.get(['pos', 'open', 'draftH', 'micLang'], (v) => { if (v.pos) pos = v.pos; if (v.open === false) open = false; if (v.draftH) draftH = v.draftH; if (v.micLang) micLang = v.micLang; draw(); });
+  chrome.storage.local.get(['pos', 'open', 'draftH', 'micLang', 'mode', 'dockH'], (v) => { if (['left', 'right', 'float'].includes(v.mode)) mode = v.mode; if (v.dockH) dockH = v.dockH; if (v.pos) pos = v.pos; if (v.open === false) open = false; if (v.draftH) draftH = v.draftH; if (v.micLang) micLang = v.micLang; draw(); });
   function mic() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { err = 'Dictation needs Chrome speech recognition'; lastHtml = ''; draw(); return; }
@@ -84,43 +144,101 @@
     if (t && !e.composedPath().includes(t)) finishEdit(true);
   }, true);
 
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const when = (iso) => { const d = new Date(iso); return d.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
   const place = (el) => {
+    if (el.classList.contains('dock')) { el.style.maxHeight = `min(${dockH}px, 60vh)`; return; }
     el.style.top = pos.top + 'px'; el.style.right = pos.right + 'px';
     if (el.classList.contains('card') && pos.w) { el.style.width = pos.w + 'px'; el.style.height = pos.h + 'px'; el.classList.add('sized'); }
   };
 
+  // ---- sending a note to a session of the group
+  const stateOf = (n) => {
+    const s = ccn.groupOf(n.sent.to)?.sessions.find((x) => x.id === n.sent.to);
+    return { sent: s && !s.online ? 'waiting, the session is offline' : 'sent', received: 'in the queue', working: 'working on it', done: 'done ✓', question: 'needs your answer', notdone: 'not done' }[n.sent.state] || n.sent.state;
+  };
+  function sentHtml(n) {
+    const s = n.sent, me = s.to === sid, ask = s.state === 'question' || replying.has(n.id);
+    const where = !me ? '→ ' + esc(ccn.nameOf(s.to)) + ' · ' : n.from ? 'from ' + esc(ccn.nameOf(n.from)) + ' · ' : '';
+    return `<div class="sent ${s.state}"><span class="st">${where}${esc(stateOf(n))}</span>${s.thread.map((t) => `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? '' : 'you: '}${esc(t.text)}</div>`).join('')}${ask
+      ? '<div class="field"><textarea class="reply" rows="1" maxlength="4000" placeholder="Answer, Enter sends"></textarea></div>'
+      : ['done', 'notdone'].includes(s.state) ? '<div><button class="more lnk">Reply</button></div>' : ''}</div>`;
+  }
+  const closeTos = () => { tos.innerHTML = ''; root.querySelectorAll('.on').forEach((b) => { if (!b.classList.contains('mic')) b.classList.remove('on'); }); };
+  // a small menu under one of our buttons; pick(button) runs with the row that was chosen
+  function menu(btn, html, pick) {
+    const again = btn.classList.contains('on'); closeTos(); if (again) return;
+    btn.classList.add('on');
+    tos.innerHTML = `<div class="menu to" role="menu">${html}</div>`;
+    const m = tos.firstChild, r = btn.getBoundingClientRect(), h = m.offsetHeight;
+    m.style.left = Math.max(8, Math.min(innerWidth - 248, r.right - 240)) + 'px';
+    m.style.top = (r.bottom + 4 + h > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+    m.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; closeTos(); pick(b); };
+    m.onkeydown = (e) => {
+      const bs = [...m.querySelectorAll('button')], i = bs.indexOf(pop.activeElement);
+      if (e.key === 'Escape') { closeTos(); btn.focus(); } else if (e.key === 'ArrowDown') bs[(i + 1) % bs.length].focus(); else if (e.key === 'ArrowUp') bs[(i - 1 + bs.length) % bs.length].focus(); else return;
+      e.preventDefault();
+    };
+    m.querySelector('button').focus();
+  }
+  // the sessions a note can go to: always this one, and the rest of its group (master first)
+  function sendMenu(btn, send) {
+    const g = ccn.groupOf(sid), all = g ? ccn.ordered(g) : [{ id: sid, name: 'This session', online: true }];
+    const row = (s) => { const master = g && s.id === g.master, tag = [master && 'master', g && s.id === sid && 'this one'].filter(Boolean).join(' · ');
+      return `<button role="menuitem" data-to="${s.id}" class="${s.online ? '' : 'off'}${g && !master ? ' thread' : ''}" title="${s.online ? 'online' : 'offline: it gets the note when it is back'}"><i></i><span class="n">${esc(s.name)}</span><span class="r">${tag}</span></button>`; };
+    menu(btn, `<div class="h">Send, and start working on it</div>${all.map(row).join('')}${g ? '' : '<button class="grp"><span class="n">Group sessions…</span></button>'}`, (b) => { if (b.dataset.to) send(b.dataset.to); else ccn.pick?.(); });
+  }
+  // where the notes live
+  function placeMenu(btn) {
+    const row = (m, ic, name) => `<button role="menuitemradio" aria-checked="${mode === m}" data-mode="${m}">${ic}<span class="n">${name}</span><span class="r">${mode === m ? TICK : ''}</span></button>`;
+    menu(btn, row('left', LEFT, 'In the session list') + row('right', RIGHT, 'In the activity panel') + row('float', FLOAT, 'Floating'), (b) => {
+      mode = b.dataset.mode; open = true; peek = false; typing = busy = false; editing = null; chrome.storage.local.set({ mode, open }); mount(); lastHtml = ''; draw();
+    });
+  }
+  document.addEventListener('pointerdown', (e) => { if (tos.firstChild && !e.composedPath().some((el) => el === tos || el.classList?.contains('go') || el.classList?.contains('where'))) closeTos(); }, true);
+  // a failed change is said on the card instead of being lost quietly
+  const tell = async (path, method, body) => { const r = await call(path, method, body); await refresh(); if (r.error) { err = 'Not sent. Notes server: ' + r.error; lastHtml = ''; draw(); } return !r.error; };
+
   function draw() {
-    if (!sid) { host.remove(); return; }
-    if (!host.isConnected) document.documentElement.appendChild(host);
-    if (!open) {
-      lastHtml = '';
-      wrap.innerHTML = `<div class="pill" title="Claude Code Notes">📌 ${shown().length}</div>`;
-      const p = wrap.firstChild; place(p); p.onclick = () => { open = true; typing = false; busy = false; editing = null; draftSel = null; chrome.storage.local.set({ open }); draw(); };
+    if (!sid) { host.remove(); closeTos(); shape = ''; return; }
+    const { is, changed } = mount(); theme();
+    const settle = () => { typing = busy = false; editing = null; draftSel = null; lastHtml = ''; };
+    if (is === 'pill' || (is === 'float' && !open && !peek)) {
+      settle();
+      wrap.innerHTML = `<button class="pill" title="Notes of this session">${PIN}${shown().length}</button>`;
+      const p = wrap.firstChild; place(p); p.onclick = () => { if (mode === 'float') { open = true; chrome.storage.local.set({ open }); } else peek = true; draw(); };
       return;
     }
-    if (editing || busy || typing) return; // never redraw under the person's typing, dragging or resizing
-    const html = `<div class="card"><div class="head"><span class="t">📌 Notes</span><button class="min" title="Minimize">–</button></div>
-      ${err ? `<div class="err">${esc(err)}</div>` : ''}
-      ${shown().length ? `<ul>${shown().map((n) => `<li data-id="${n.id}"><span class="txt" title="Click to edit">${esc(n.text)}<span class="meta">${n.by === 'claude' ? 'Claude' : 'you'} · <span class="nid" title="Click to copy">#${n.id}</span> ${when(n.at)}</span></span>${asking === n.id
-        ? '<span class="ask">Close? <button class="yes">Yes</button><button class="no">No</button></span>'
-        : '<button class="x" title="Close this note">✕</button>'}</li>`).join('')}</ul>`
-        : (err ? '' : loaded ? '<div class="empty">No notes in this session.</div>' : '<div class="empty">Loading…</div>')}
-      ${[...closing.values()].map((c) => `<div class="undo" data-id="${c.note.id}"><span>Closed: ${esc(c.note.text.slice(0, 40))}${c.note.text.length > 40 ? '…' : ''}</span><button>Undo</button></div>`).join('')}
-      <div class="add"><div class="grip" title="Drag up to make room"></div><div class="row"><textarea rows="1" placeholder="Add a note…  (Enter saves, Shift+Enter new line)" maxlength="${MAX}"></textarea><button class="mic${rec ? ' on' : ''}" title="${rec ? 'Listening… click to stop' : 'Dictate'}">🎤</button><button class="lang" title="Dictation language">${micLang.slice(0, 2).toUpperCase()}</button></div>${draft.length > MAX - 300 ? `<div class="hint">${draft.length}/${MAX}</div>` : ''}</div>
-      ${['l', 'r', 't', 'b', 'tl', 'tr', 'bl', 'br'].map((d) => `<div class="rz ${d}" data-d="${d}"></div>`).join('')}</div>`;
+    if (!changed && (editing || busy || typing)) return; // never redraw under the person's typing, dragging or resizing
+    const dock = is === 'dock', shut = dock && !open;
+    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full' : ''}"><div class="txt" title="Click to edit">${esc(n.text)}</div><button class="exp lnk" hidden>${full.has(n.id) ? 'Show less' : 'Show more'}</button>
+      <div class="meta"><span>${n.by === 'claude' ? 'Claude' : 'you'}</span><span>${when(n.at)}</span><span class="nid" title="Click to copy">#${n.id}</span></div>${n.sent ? sentHtml(n) : ''}${asking === n.id
+      ? '<div class="ask">Close? <button class="yes">Yes</button><button class="no">No</button></div>'
+      : `<div class="acts"><button class="ib go" title="${n.sent ? 'Send again, or to another session' : 'Send to a session'}" aria-label="Send this note to a session">${PLANE}</button><button class="ib x" title="Close this note" aria-label="Close this note">${CROSS}</button></div>`}</li>`;
+    const count = shown().length, title = `Notes${count ? ` <b>${count}</b>` : ''}`;
+    const html = `<div class="card ${dock ? 'dock' : 'float'}${shut ? ' shut' : ''}"><div class="head">${dock ? `<button class="t fold" aria-expanded="${!shut}">${title}${DOWN}</button>` : `<span class="t">${title}</span>`}<button class="ib where" title="Where the notes are" aria-label="Where the notes are">${{ left: LEFT, right: RIGHT, float: FLOAT }[mode]}</button>${dock ? '' : `<button class="ib min" title="Minimize" aria-label="Minimize">${MINUS}</button>`}</div>
+      ${shut ? '' : `${err ? `<div class="err">${esc(err)}</div>` : ''}
+      ${count ? `<ul>${shown().map(noteHtml).join('')}</ul>` : (err ? '' : `<div class="empty">${loaded ? 'No notes in this session.' : 'Loading…'}</div>`)}
+      ${[...closing.values()].map((c) => `<div class="undo" data-id="${c.note.id}"><span>Closed: ${esc(c.note.text.slice(0, 60))}</span><button>Undo</button></div>`).join('')}
+      <div class="add"><div class="grip" title="Drag to make room"></div><div class="field"><textarea rows="1" placeholder="Add a note" title="Enter saves, Shift+Enter makes a new line" maxlength="${MAX}"></textarea>
+        <div class="row"><button class="ib mic${rec ? ' on' : ''}" title="${rec ? 'Listening… click to stop' : 'Dictate'}" aria-label="Dictate">${MIC}</button><button class="lang" title="Dictation language">${micLang.slice(0, 2).toUpperCase()}</button><span class="sp"></span>${draft.length > MAX - 300 ? `<span class="hint">${draft.length}/${MAX}</span>` : ''}<button class="ib go${draft.trim() ? ' ready' : ''}" title="Send to a session" aria-label="Send what is written to a session">${PLANE}</button></div></div></div>`}
+      ${(dock ? (shut ? [] : ['t']) : ['l', 'r', 't', 'b', 'tl', 'tr', 'bl', 'br']).map((d) => `<div class="rz ${d}" data-d="${d}"></div>`).join('')}</div>`;
     // nothing changed since the last poll: leave the card alone (a redraw would throw away the list's scroll position)
     if (html === lastHtml && wrap.firstChild?.classList?.contains('card')) return;
     const keepScroll = wrap.querySelector('ul')?.scrollTop ?? 0;
     wrap.innerHTML = html; lastHtml = html;
     const card = wrap.firstChild; place(card);
     const list = card.querySelector('ul'); if (list) list.scrollTop = keepScroll;
-    card.querySelector('.min').onclick = () => { open = false; typing = false; busy = false; editing = null; draftSel = null; chrome.storage.local.set({ open }); draw(); };
-    drag(card, card.querySelector('.head'));
-    card.querySelectorAll('.rz').forEach((h) => resize(card, h, h.dataset.d));
+    const min = card.querySelector('.min'); if (min) min.onclick = () => { settle(); if (mode === 'float') { open = false; chrome.storage.local.set({ open }); } peek = false; draw(); };
+    const fold = card.querySelector('.fold'); if (fold) fold.onclick = () => { settle(); open = !open; chrome.storage.local.set({ open }); draw(); };
+    const where = card.querySelector('.where'); where.onclick = () => placeMenu(where);
+    if (!dock) drag(card, card.querySelector('.head'));
+    card.querySelectorAll('.rz').forEach((h) => (dock ? dockSize(card, h) : resize(card, h, h.dataset.d)));
+    if (shut) return;
     card.querySelectorAll('li').forEach((li) => {
       const id = li.dataset.id, n = notes.find((x) => x.id === id), txt = li.querySelector('.txt');
+      const exp = li.querySelector('.exp');
+      if (full.has(id) || txt.scrollHeight > txt.clientHeight + 2) exp.hidden = false;
+      exp.onclick = () => { if (!full.delete(id)) full.add(id); draw(); };
       const x = li.querySelector('.x'); if (x) x.onclick = () => { asking = id; draw(); };
       const no = li.querySelector('.no'); if (no) no.onclick = () => { asking = null; draw(); };
       const yes = li.querySelector('.yes');
@@ -130,6 +248,24 @@
         const timer = setTimeout(async () => { closing.delete(id); await call(`/s/${s}/notes/${id}?by=person`, 'DELETE'); refresh(); }, UNDO_MS);
         closing.set(id, { note: n, timer }); draw();
       };
+      const go = li.querySelector('.go'); if (go) go.onclick = () => sendMenu(go, (to) => tell(`/s/${sid}/notes/${id}/send`, 'POST', { to, by: 'person' }));
+      const more = li.querySelector('.more'); if (more) more.onclick = () => { replying.add(id); draw(); root.querySelector(`li[data-id="${id}"] .reply`)?.focus(); };
+      const re = li.querySelector('.reply');
+      if (re) {
+        const fitRe = () => { re.style.height = 'auto'; re.style.height = Math.min(re.scrollHeight + 2, 160) + 'px'; };
+        re.value = replies.get(id) || ''; fitRe();
+        re.onfocus = () => { typing = true; }; re.onblur = () => { typing = false; };
+        re.oninput = () => { replies.set(id, re.value); fitRe(); };
+        re.onkeypress = re.onkeyup = (e) => e.stopPropagation();
+        re.onkeydown = async (e) => {
+          e.stopPropagation();
+          if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+          e.preventDefault(); const t = re.value.trim(); if (!t) return;
+          typing = false; re.disabled = true; // off while it is sent, so a second Enter cannot send it twice
+          if (await tell(`/s/${sid}/notes/${id}/answer`, 'POST', { text: t })) { replies.delete(id); replying.delete(id); }
+          lastHtml = ''; draw();
+        };
+      }
       const nid = li.querySelector('.nid');
       if (nid) nid.onclick = (e) => {
         e.stopPropagation();
@@ -139,7 +275,7 @@
       txt.onclick = () => {
         if (editing) return;
         const sel = document.getSelection(); if (sel && !sel.isCollapsed && txt.contains(sel.anchorNode)) return;   // selecting text to copy it is not a click to edit
-        editing = id; txt.textContent = n.text; txt.contentEditable = 'plaintext-only'; txt.focus();
+        editing = id; exp.hidden = true; txt.textContent = n.text; txt.contentEditable = 'plaintext-only'; txt.focus();
         document.getSelection().selectAllChildren(txt); document.getSelection().collapseToEnd();
         const done = async (keep) => {
           if (editing !== id) return; editing = null; finishEdit = null; lastHtml = '';
@@ -162,8 +298,17 @@
     if (draftSel) { input.focus(); input.setSelectionRange(draftSel[0], draftSel[1]); }
     input.onfocus = () => { typing = true; };
     input.onblur = () => { typing = false; draftSel = null; };
-    input.oninput = () => { draft = input.value; fit(); };
+    input.oninput = () => { draft = input.value; fit(); goNew.classList.toggle('ready', !!draft.trim()); };
     input.addEventListener('fit', fit);   // dictation filled the box
+    const goNew = card.querySelector('.add .go');
+    goNew.onclick = () => {
+      if (!input.value.trim()) { input.focus(); return; }
+      sendMenu(goNew, async (to) => {
+        const t = input.value.trim(); if (!t) return;
+        if (rec) { rec.onresult = null; rec.stop(); }
+        if (await tell(`/s/${sid}/notes`, 'POST', { text: t, by: 'person', to })) { draft = ''; draftSel = null; lastHtml = ''; draw(); }
+      });
+    };
     card.querySelector('.add .mic').onclick = () => mic();
     card.querySelector('.add .lang').onclick = () => {
       micLang = micLang.startsWith('pt') ? 'en-US' : 'pt-PT'; chrome.storage.local.set({ micLang });
@@ -194,10 +339,21 @@
 
   function drag(card, handle) {
     handle.onmousedown = (e) => {
-      if (e.target.tagName === 'BUTTON') return;
+      if (e.target.closest('button')) return;
       const sx = e.clientX, sy = e.clientY, start = { ...pos }; busy = true;
       const move = (m) => { pos = { ...pos, right: Math.max(0, start.right - (m.clientX - sx)), top: Math.max(0, start.top + (m.clientY - sy)) }; place(card); };
       const up = () => { busy = false; removeEventListener('mousemove', move); removeEventListener('mouseup', up); chrome.storage.local.set({ pos }); };
+      addEventListener('mousemove', move); addEventListener('mouseup', up);
+    };
+  }
+
+  // in a panel only the height is theirs to give: drag the line above the notes
+  function dockSize(card, handle) {
+    handle.onmousedown = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const sy = e.clientY, h0 = card.getBoundingClientRect().height; busy = true;
+      const move = (m) => { dockH = Math.round(Math.min(Math.max(140, h0 - (m.clientY - sy)), innerHeight * 0.6)); place(card); };
+      const up = () => { busy = false; removeEventListener('mousemove', move); removeEventListener('mouseup', up); chrome.storage.local.set({ dockH }); };
       addEventListener('mousemove', move); addEventListener('mouseup', up);
     };
   }
@@ -213,7 +369,7 @@
         if (d.includes('r')) { p.w = start.w + dx; p.right = start.right - dx; }
         if (d.includes('b')) p.h = start.h + dy;
         if (d.includes('t')) { p.h = start.h - dy; p.top = start.top + dy; }
-        p.w = Math.min(Math.max(180, p.w), innerWidth - 10); p.h = Math.min(Math.max(90, p.h), innerHeight - 10);
+        p.w = Math.min(Math.max(220, p.w), innerWidth - 10); p.h = Math.min(Math.max(90, p.h), innerHeight - 10);
         if (d.includes('r')) p.right = start.right + start.w - p.w;
         if (d.includes('t')) p.top = start.top + start.h - p.h;
         p.right = Math.max(0, p.right); p.top = Math.max(0, p.top);
@@ -238,9 +394,12 @@
     const m = location.pathname.match(/\/code\/(session_[A-Za-z0-9]+)/);
     const next = m ? m[1] : null;
     if (next === sid) return;
-    sid = next; notes = []; err = ''; editing = null; draft = ''; draftSel = null; typing = false; loaded = false; asking = null; closing.clear();
+    sid = next; notes = []; err = ''; editing = null; draft = ''; draftSel = null; typing = false; loaded = false; asking = null; closing.clear(); replies.clear(); replying.clear(); full.clear(); closeTos(); peek = false;
     clearInterval(timer);
     if (sid) { refresh(); timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS); } else draw();
   }
+  ccn.onGroups(() => draw());
   follow(); setInterval(follow, 1000);
+  // the page builds, closes and rebuilds its panels: the notes go back to their place in it, and take its colours when its theme changes
+  setInterval(() => { if (!sid || document.hidden) return; theme(); const before = shape, parent = host.parentElement; if (mount().changed || host.parentElement !== parent || before !== shape) { lastHtml = ''; draw(); } }, 300);
 })();

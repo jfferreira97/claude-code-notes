@@ -1,0 +1,40 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Claude Code</title><style>
+/* a stand-in for claude.ai/code: the same nesting and class names as the real session list, and its measures */
+.cds-root{--cds-text-primary:#ffffffed;--cds-text-secondary:#ffffff91;--cds-text-placeholder:#ffffff74;--cds-border-line:color-mix(in srgb,#fff 12%,transparent);--cds-bg-neutral-hover:#ffffff13;--cds-bg-neutral:#ffffff0d;--cds-surface-3:#1f1f1f;--cds-fill-primary:#efefef;--cds-page-bg:#191919;--cds-text-accent:#6aabf1;--cds-text-success:#5fc46c;--cds-text-warning:#e49c06;--cds-text-danger:#f17778;--cds-shadow-lg:0 4px 8px #0b0b0b14,0 12px 28px -2px #0000003d;--cds-font-sans:system-ui}
+:root.light .cds-root{--cds-text-primary:#0b0b0bee;--cds-text-secondary:#0b0b0b99;--cds-text-placeholder:#0b0b0b77;--cds-border-line:color-mix(in srgb,#0b0b0b 12%,transparent);--cds-bg-neutral-hover:#0b0b0b0f;--cds-bg-neutral:#0b0b0b08;--cds-surface-3:#fff;--cds-fill-primary:#1a1a1a;--cds-page-bg:#fff;--cds-text-accent:#1f6fd0;--cds-text-success:#1f7a2e;--cds-text-warning:#a86a00;--cds-text-danger:#b3261e}
+:root{--bg:#1f1e1d;--main:#191918;--fg:#f0eee6;--hover:#2b2a28;--on:#3d3d3a;--line:#33322f}
+:root.light{--bg:#f7f5ef;--main:#fff;--fg:#1f1e1d;--hover:#eeebe2;--on:#e4e0d5;--line:#e0dcd0}
+body{margin:0;height:100vh;display:flex;font:14px/19px system-ui;color:var(--fg);background:var(--main)}
+.cds-root{display:flex;width:100%}
+.side-body{display:flex;flex-direction:column;height:100%;padding:12px 8px 0;box-sizing:border-box;overflow:clip}
+.df-bottom-tray{flex:none;height:44px;display:flex;align-items:center;margin:0 -8px;padding:0 12px;border-top:1px solid var(--line);font-size:13px;opacity:.8}
+.rail{width:300px;flex:none;border-left:1px solid var(--line)}.rail[hidden]{display:none}.rail aside{display:flex;flex-direction:column;height:100%}.rail aside>div{flex:1;min-height:0;overflow:auto;padding:14px 16px;font-size:13px;opacity:.7}
+.dframe-sidebar{position:relative;flex:none;width:288px;height:100vh;box-sizing:border-box;background:var(--bg);border-right:1px solid var(--line)}
+.dframe-nav-scroll{flex:1;min-height:0;overflow:auto}
+.group\/section{position:relative;display:flex;flex-direction:column;gap:1px}
+.sb-head{display:flex;align-items:center;min-height:32px;padding:0 4px 0 10px;font-size:12px}.sb-head h2{flex:1;margin:0;font:inherit;opacity:.7}
+.cds-btn{all:unset;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;opacity:.7;cursor:pointer}.cds-btn:hover{background:var(--hover);opacity:1}
+.df-drag-shiftable{position:relative;height:33px}
+.sb-row-main{display:flex;align-items:center;height:32px;box-sizing:border-box;padding:0 34px 0 10px;border-radius:8px;color:inherit;text-decoration:none;font-size:13.5px}
+.sb-row-main:hover{background:var(--hover)}.sb-row-main[aria-current]{background:var(--on)}
+.dframe-fade-label{min-width:0;flex:1;overflow:hidden;white-space:nowrap;mask:linear-gradient(90deg,#000 85%,transparent)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden}
+ul{list-style:none;margin:0;padding:0}.sb-row{position:relative}.cds-btn-back{display:none}
+.end{position:absolute;right:4px;top:4px}
+</style></head><body>
+<div class="cds-root"><div class="dframe-sidebar" role="complementary" aria-label="Sidebar"><div class="side-body"><div class="dframe-nav-scroll"><div class="group/section" id="list"></div></div><div class="df-bottom-tray">You</div></div></div>
+<main style="flex:1;padding:20px;opacity:.5">claude.ai stand-in</main>
+<div class="rail" data-epitaxy-rail-column><aside aria-label="Activity panel"><div>Environment</div></aside></div></div>
+<script>
+  // like the real page, the list is redrawn from data, and rows open their session without loading a page
+  const list = document.getElementById('list'); window.opened = []; window.sessions = [];
+  window.render = () => {
+    const here = location.pathname;
+    const btn = (label, glyph) => `<button type="button" class="cds-btn group/btn df-heading-btn" aria-label="${label}" aria-haspopup="menu" aria-expanded="false"><span class="cds-btn-back"></span><span class="cds-btn-content"><span aria-hidden="true">${glyph}</span></span></button>`;
+    list.innerHTML = `<div data-row-key="label:recents" class="df-drag-shiftable"><div class="sb-head"><h2><button class="cds-btn" style="width:auto">Recents</button></h2><div style="display:flex"><span data-group-sort-trigger>${btn('Group and sort', '≡')}</span></div></div></div>` +
+      '<div class="contents" style="display:contents"><div hidden data-make-room></div>' +
+      sessions.map((s) => `<div data-row-key="code:${s.id}" class="relative df-drag-shiftable"><div><ul role="none"><li class="sb-row"><a class="sb-row-main hit-row-main" href="/code/${s.id}" ${here.endsWith(s.id) ? 'aria-current="page"' : ''}><div class="sb-row-title dframe-fade-label"><span data-plain-title>${s.name}</span><span class="sr-only"> Running</span></div></a><div class="end" data-row-controls>${btn('More options for ' + s.name, '⋯')}</div></li></ul></div></div>`).join('') +
+      '<div class="more-row" style="padding:6px 10px;font-size:12px;opacity:.6">Show more</div></div>';
+  };
+  list.addEventListener('click', (e) => { const a = e.target.closest('a'); if (!a) return; e.preventDefault(); opened.push(a.getAttribute('href')); history.pushState(null, '', a.getAttribute('href')); render(); });
+</script></body></html>
