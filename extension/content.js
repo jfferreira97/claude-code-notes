@@ -1,5 +1,5 @@
-// Claude Code Notes: the notes of the session, on every claude.ai/code/session_… page. They live in the session list, in the
-// activity panel, or float over the page (the button in their heading), in the page's own fonts and colours.
+// Claude Code Notes: the notes of the session, on every claude.ai/code/session_… page. They live in the panel on the
+// right, in the session list, or float over the page (the button in their heading), in the page's own fonts and colours.
 // The notes belong to that session. Closing or editing one is logged by the server, and the session's mod tells Claude.
 // A note can also be sent to a session of the group (see sidebar.js): that session starts working on it, and its answer
 // comes back into the same note.
@@ -20,7 +20,7 @@
     LEFT = icon('M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM6.5 2.5v11'), RIGHT = icon('M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM9.5 2.5v11'),
     FLOAT = icon('M8.5 2.5h-5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-5M10.5 2.5h3v3M13.5 2.5 8 8');
   const STYLE = `<style>
-    :host{all:initial}:host(.dock){display:block;box-sizing:border-box;flex:none;width:100%;min-width:0}:host(.right){padding:0 6px}
+    :host{all:initial}:host(.dock){display:block;box-sizing:border-box;flex:none;width:100%;min-width:0}:host(.right) .wrap{padding:0 6px 4px}
     *{box-sizing:border-box}
     .card,.pill,.menu{font:400 13px/18px var(--sans);font-variation-settings:var(--axes);color:var(--fg);-webkit-font-smoothing:antialiased}
     button{all:unset;box-sizing:border-box;cursor:pointer}button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -91,13 +91,14 @@
     }
   }
 
-  // ---- where the notes are: 'left' (the session list), 'right' (the activity panel) or 'float'
-  let mode = 'left', dockH = 340, peek = false, shape = '';
+  // ---- where the notes are: 'right' (the side panel or the activity panel, whichever is open), 'left' (the session list) or 'float'
+  let mode = 'right', dockH = 340, peek = false, shape = '';
   // the panel's own box is a flex column: the notes are one more item in it, so the page makes the room by itself
   const seat = () => {
-    const foot = mode === 'left' && document.querySelector('.dframe-sidebar .df-bottom-tray'), side = mode === 'right' && document.querySelector('[data-epitaxy-rail-column] aside');
-    const parent = foot ? foot.parentElement : side || null;
-    return parent && parent.offsetWidth > 120 && parent.getBoundingClientRect().right > 60 ? { parent, before: foot || null } : null;
+    const fits = (el) => el && el.offsetWidth > 120 && el.getBoundingClientRect().right > 60;
+    if (mode === 'left') { const foot = document.querySelector('.dframe-sidebar .df-bottom-tray'); return fits(foot?.parentElement) ? { parent: foot.parentElement, before: foot } : null; }
+    const parent = mode === 'right' && ['[data-perf-region=side_pane]', '[data-epitaxy-rail-column] aside'].map((q) => [...document.querySelectorAll(q)].find(fits)).find(Boolean);
+    return parent ? { parent, before: null } : null;
   };
   // puts the notes where they belong now, and says whether that changed. A closed panel leaves the small pill on the page.
   function mount() {
@@ -190,7 +191,7 @@
   // where the notes live
   function placeMenu(btn) {
     const row = (m, ic, name) => `<button role="menuitemradio" aria-checked="${mode === m}" data-mode="${m}">${ic}<span class="n">${name}</span><span class="r">${mode === m ? TICK : ''}</span></button>`;
-    menu(btn, row('left', LEFT, 'In the session list') + row('right', RIGHT, 'In the activity panel') + row('float', FLOAT, 'Floating'), (b) => {
+    menu(btn, row('right', RIGHT, 'In the right panel') + row('left', LEFT, 'In the session list') + row('float', FLOAT, 'Floating'), (b) => {
       mode = b.dataset.mode; open = true; peek = false; typing = busy = false; editing = null; chrome.storage.local.set({ mode, open }); mount(); lastHtml = ''; draw();
     });
   }

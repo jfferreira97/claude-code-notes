@@ -18,10 +18,16 @@ require('./harness.cjs')(async ({ ctx, ok, as, SID }) => {
   ok((await api('/notes')).some((n) => n.text === 'ask about the banner' && n.by === 'person'), 'the person adds a note');
 
   // ---- where the notes live
-  const at = () => page.evaluate(() => { const p = document.querySelector('#claude-code-notes').parentElement; return p.closest('.dframe-sidebar') ? 'list' : p.closest('.rail') ? 'panel' : 'page'; });
+  const at = () => page.evaluate(() => { const p = document.querySelector('#claude-code-notes').parentElement; return p.closest('.dframe-sidebar') ? 'list' : p.closest('.pane') ? 'side' : p.closest('.rail') ? 'panel' : 'page'; });
   const put = async (name) => { await card.locator('.where').click(); await page.locator('#claude-code-notes-menu').getByText(name).click(); await page.waitForTimeout(400); };
   const box = (q) => page.locator(q).boundingBox();
-  ok(await at() === 'list' && (await box('#claude-code-notes')).y + (await box('#claude-code-notes')).height <= (await box('.df-bottom-tray')).y + 1, 'the notes start in the session list, above its foot');
+  ok(await at() === 'panel', 'the notes start in the panel on the right');
+  await page.evaluate(() => { document.querySelector('.pane').hidden = false; document.querySelector('.rail').hidden = true; }); await page.waitForTimeout(500);
+  ok(await at() === 'side' && (await box('.pane .body')).y + (await box('.pane .body')).height <= (await box('#claude-code-notes')).y + 1 && Math.abs((await box('#claude-code-notes')).y + (await box('#claude-code-notes')).height - (await box('.pane')).height) < 2, 'the side panel open instead, they are at the bottom of that one, over nothing');
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/side.png' });
+  await page.evaluate(() => { document.querySelector('.pane').hidden = true; document.querySelector('.rail').hidden = false; }); await page.waitForTimeout(500);
+  await put('In the session list');
+  ok(await at() === 'list' && (await box('#claude-code-notes')).y + (await box('#claude-code-notes')).height <= (await box('.df-bottom-tray')).y + 1, 'they go to the session list, above its foot');
   ok((await box('.dframe-nav-scroll')).height + (await box('.dframe-nav-scroll')).y <= (await box('#claude-code-notes')).y + 1, 'and cover none of it');
   const long = await api('/notes', 'POST', { text: Array.from({ length: 14 }, (_, i) => 'line ' + (i + 1)).join('\n'), by: 'claude' }), li = card.locator(`li[data-id="${long.id}"]`);
   await li.getByText('Show more').waitFor();
@@ -31,8 +37,8 @@ require('./harness.cjs')(async ({ ctx, ok, as, SID }) => {
   await card.locator('.fold').click();
   ok((await box('#claude-code-notes')).height < 50, 'folds to its heading'); await card.locator('.fold').click();
   ok(await card.locator('.add textarea').inputValue() === 'half a thought', 'and keeps what was being typed');
-  await put('In the activity panel');
-  ok(await at() === 'panel', 'moves to the activity panel');
+  await put('In the right panel');
+  ok(await at() === 'panel', 'and back to the right');
   await page.evaluate(() => { document.querySelector('.rail').hidden = true; });
   const pill = page.locator('#claude-code-notes .pill'); await pill.waitFor();
   ok(await at() === 'page', 'that panel closed, a small pill stays'); await pill.click();

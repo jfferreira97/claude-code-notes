@@ -8,7 +8,8 @@ body{margin:0;height:100vh;display:flex;font:14px/19px system-ui;color:var(--fg)
 .cds-root{display:flex;width:100%}
 .side-body{display:flex;flex-direction:column;height:100%;padding:12px 8px 0;box-sizing:border-box;overflow:clip}
 .df-bottom-tray{flex:none;height:44px;display:flex;align-items:center;margin:0 -8px;padding:0 12px;border-top:1px solid var(--line);font-size:13px;opacity:.8}
-.rail{width:300px;flex:none;border-left:1px solid var(--line)}.rail[hidden]{display:none}.rail aside{display:flex;flex-direction:column;height:100%}.rail aside>div{flex:1;min-height:0;overflow:auto;padding:14px 16px;font-size:13px;opacity:.7}
+.rail{width:300px;flex:none;border-left:1px solid var(--line)}.rail[hidden]{display:none}.rail aside{display:flex;flex-direction:column;height:100%}.rail aside>div:not(#claude-code-notes){flex:1;min-height:0;overflow:auto;padding:14px 16px;font-size:13px;opacity:.7}
+.pane{width:460px;flex:none;border-left:1px solid var(--line);position:relative;display:flex;flex-direction:column;height:100vh}.pane[hidden]{display:none}.pane>.strip{flex:none;height:45px}.pane>.body{flex:1;min-height:0;display:grid;place-items:center;overflow:auto;font-size:13px}
 .dframe-sidebar{position:relative;flex:none;width:288px;height:100vh;box-sizing:border-box;background:var(--bg);border-right:1px solid var(--line)}
 .dframe-nav-scroll{flex:1;min-height:0;overflow:auto}
 .group\/section{position:relative;display:flex;flex-direction:column;gap:1px}
@@ -24,7 +25,8 @@ ul{list-style:none;margin:0;padding:0}.sb-row{position:relative}.cds-btn-back{di
 </style></head><body>
 <div class="cds-root"><div class="dframe-sidebar" role="complementary" aria-label="Sidebar"><div class="side-body"><div class="dframe-nav-scroll"><div class="group/section" id="list"></div></div><div class="df-bottom-tray">You</div></div></div>
 <main style="flex:1;padding:20px;opacity:.5">claude.ai stand-in</main>
-<div class="rail" data-epitaxy-rail-column><aside aria-label="Activity panel"><div>Environment</div></aside></div></div>
+<div class="rail" data-epitaxy-rail-column><aside aria-label="Activity panel"><div>Environment</div></aside></div>
+<div class="pane" hidden role="region" aria-label="Side panel" data-perf-region="side_pane"><div class="strip"></div><div class="body">Changes, Files, Side chat</div></div></div>
 <script>
   // like the real page, the list is redrawn from data, and rows open their session without loading a page
   const list = document.getElementById('list'); window.opened = []; window.sessions = [];
