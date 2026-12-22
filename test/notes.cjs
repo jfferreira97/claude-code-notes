@@ -22,6 +22,20 @@ require('./harness.cjs')(async ({ ctx, ok, as, SID }) => {
   const put = async (name) => { await card.locator('.where').click(); await page.locator('#claude-code-notes-menu').getByText(name).click(); await page.waitForTimeout(400); };
   const box = (q) => page.locator(q).boundingBox();
   ok(await at() === 'panel', 'the notes start in the panel on the right');
+  // the activity panel can be dragged wider, like the side panel
+  const wide = async () => Math.round((await box('.rail')).width), chat = async () => Math.round((await box('main')).width), line = async () => { const b = await box('.ccn-edge'); return [b.x + 3, 300]; };
+  const w0 = await wide(), c0 = await chat();
+  const pull = async (dx) => { const [x, y] = await line(); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx, y, { steps: 5 }); };
+  await pull(-120); await page.mouse.up();
+  ok(await wide() === w0 + 120 && await chat() === c0 - 120, 'the line beside the activity panel drags it wider, and the chat gives the room');
+  await pull(-60); await page.keyboard.press('Escape'); await page.mouse.up();
+  ok(await wide() === w0 + 120, 'Escape puts the width back');
+  await pull(900); await page.mouse.up(); ok(await wide() === 240, 'it stops at a width that can still be read');
+  await page.locator('.ccn-edge').focus(); await page.keyboard.press('ArrowLeft'); ok(await wide() === 256, 'the arrow keys move it');
+  await page.goto('https://claude.ai/code/session_e2eOther'); await page.waitForTimeout(700); const other = await wide(); await page.goto('https://claude.ai/code/' + SID); await card.waitFor(); await page.waitForTimeout(400);
+  ok(other === 256 && await wide() === 256, 'the same width in every session');
+  await page.mouse.dblclick(...(await line())); await page.waitForTimeout(100);
+  ok(await wide() === w0, 'a double click gives the page its own width back');
   await page.evaluate(() => { document.querySelector('.pane').hidden = false; document.querySelector('.rail').hidden = true; }); await page.waitForTimeout(500);
   ok(await at() === 'side' && (await box('.pane .body')).y + (await box('.pane .body')).height <= (await box('#claude-code-notes')).y + 1 && Math.abs((await box('#claude-code-notes')).y + (await box('#claude-code-notes')).height - (await box('.pane')).height) < 2, 'the side panel open instead, they are at the bottom of that one, over nothing');
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/side.png' });

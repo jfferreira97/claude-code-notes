@@ -16,7 +16,7 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 
 ## Using it
 
-**Where the notes are.** At the bottom of the panel on the right (the side panel or the activity panel, whichever is open), in the session list, or floating anywhere on the page: drag them by their heading and drop them where you want them, or use the button at their top right. They use the page's own fonts and colours, light or dark.
+**Where the notes are.** At the bottom of the panel on the right (the side panel or the activity panel, whichever is open), in the session list, or floating anywhere on the page: drag them by their heading and drop them where you want them, or use the button at their top right. They use the page's own fonts and colours, light or dark. The activity panel can be dragged wider by its edge, like the side panel (double click: its own width again).
 
 **Group sessions.** Click the tree button beside the list's heading. Click the sessions that go together; the first is the master, and "Make master" on another moves it. Then *Group*. The arrow on the master folds its threads. The same button edits a group or undoes it.
 

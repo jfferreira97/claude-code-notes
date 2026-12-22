@@ -127,7 +127,7 @@
   const shown = () => notes.filter((n) => !closing.has(n.id));
   // dictation (Chrome's Web Speech API): words go into "Add a note…"; language toggles PT / EN
   let rec = null, recBase = '', micLang = 'pt-PT', finishEdit = null;
-  chrome.storage.local.get(['pos', 'open', 'draftH', 'micLang', 'mode', 'dockH'], (v) => { if (['left', 'right', 'float'].includes(v.mode)) mode = v.mode; if (v.dockH) dockH = v.dockH; if (v.pos) pos = v.pos; if (v.open === false) open = false; if (v.draftH) draftH = v.draftH; if (v.micLang) micLang = v.micLang; draw(); });
+  chrome.storage.local.get(['pos', 'open', 'draftH', 'micLang', 'mode', 'dockH', 'railW'], (v) => { if (v.railW) railW = v.railW; if (['left', 'right', 'float'].includes(v.mode)) mode = v.mode; if (v.dockH) dockH = v.dockH; if (v.pos) pos = v.pos; if (v.open === false) open = false; if (v.draftH) draftH = v.draftH; if (v.micLang) micLang = v.micLang; draw(); });
   function mic() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { err = 'Dictation needs Chrome speech recognition'; lastHtml = ''; draw(); return; }
@@ -420,6 +420,42 @@
     };
   }
 
+  // ---- the activity panel (Environment, Changes, Outputs) has a fixed width, and only the side panel, the one with tabs, can be
+  // dragged wider. This gives it the same line to drag. The page sizes the panel and the room beside the chat from one variable of
+  // its own, so that is all that is set here; one width for every session. Double click: the page's width again.
+  let railW = 0;
+  const RAIL = '[data-epitaxy-rail-column]', railLook = document.createElement('style'), edge = document.createElement('div');
+  edge.className = 'ccn-edge'; edge.tabIndex = 0;
+  for (const [k, v] of Object.entries({ role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize activity panel' })) edge.setAttribute(k, v);
+  const widest = () => Math.max(320, Math.round(innerWidth * 0.55));
+  const railSize = (w) => { railW = w && Math.round(Math.min(Math.max(240, w), widest())); rail(); };
+  function rail() {
+    const at = [...document.querySelectorAll(RAIL)].find((el) => el.offsetWidth > 120);
+    if (!at) return;
+    if (edge.parentElement !== at) at.append(edge);
+    const css = `.ccn-edge{position:absolute;z-index:3;left:-3px;top:0;bottom:0;width:9px;cursor:col-resize;touch-action:none;outline:none}
+      .ccn-edge::after{content:"";position:absolute;left:2px;top:0;bottom:0;width:1px;background:var(--cds-fill-accent,#2c84db);opacity:0;transition:opacity .12s}
+      .ccn-edge:hover::after,.ccn-edge[data-dragging]::after,.ccn-edge:focus-visible::after{opacity:1}.ccn-edge:focus-visible::after{width:3px}`
+      + (railW ? `[class*="--session-rail-w:"]:has([data-session-rail-flat=docked]){--session-rail-w:min(${railW}px,max(320px,55vw)) !important}` : '');
+    if (railLook.textContent !== css) railLook.textContent = css;
+    if (!railLook.isConnected) document.head.append(railLook);
+    const now = String(at.offsetWidth); if (edge.getAttribute('aria-valuenow') !== now) { edge.setAttribute('aria-valuenow', now); edge.setAttribute('aria-valuemin', 240); edge.setAttribute('aria-valuemax', widest()); }
+  }
+  const keepRail = () => chrome.storage.local.set({ railW });
+  edge.onmousedown = (e) => {
+    if (e.button) return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.detail === 2) { railSize(0); keepRail(); return; }
+    const sx = e.clientX, w0 = edge.parentElement.offsetWidth, was = railW; edge.dataset.dragging = '';
+    track('col-resize', (m) => { if (m.clientX !== sx || railW !== was) railSize(w0 - (m.clientX - sx)); }, (kept) => { delete edge.dataset.dragging; if (!kept) { railW = was; rail(); } keepRail(); });
+  };
+  edge.onkeydown = (e) => {
+    const d = { ArrowLeft: 16, ArrowRight: -16 }[e.key]; if (!d) return;
+    e.preventDefault(); e.stopPropagation(); railSize(edge.parentElement.offsetWidth + d); keepRail();
+  };
+  // changed in another tab
+  chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.railW && !('dragging' in edge.dataset)) { railW = c.railW.newValue || 0; rail(); } });
+
   // drag any edge or corner; the card is anchored by its right side and its top
   function resize(card, handle, d) {
     handle.onmousedown = (e) => {
@@ -462,5 +498,5 @@
   ccn.onGroups(() => draw());
   follow(); setInterval(follow, 1000);
   // the page builds, closes and rebuilds its panels: the notes go back to their place in it, and take its colours when its theme changes
-  setInterval(() => { if (!sid || document.hidden) return; theme(); const before = shape, parent = host.parentElement; if (mount().changed || host.parentElement !== parent || before !== shape) { lastHtml = ''; draw(); } }, 300);
+  setInterval(() => { if (!sid || document.hidden) return; theme(); if (!busy) rail(); const before = shape, parent = host.parentElement; if (mount().changed || host.parentElement !== parent || before !== shape) { lastHtml = ''; draw(); } }, 300);
 })();
