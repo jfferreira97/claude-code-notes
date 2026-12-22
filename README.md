@@ -16,11 +16,13 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 
 ## Using it
 
-**Where the notes are.** At the bottom of the panel on the right (the side panel or the activity panel, whichever is open), in the session list, or floating anywhere on the page: the button at the top right of the notes switches. They use the page's own fonts and colours, light or dark.
+**Where the notes are.** At the bottom of the panel on the right (the side panel or the activity panel, whichever is open), in the session list, or floating anywhere on the page: drag them by their heading and drop them where you want them, or use the button at their top right. They use the page's own fonts and colours, light or dark.
 
 **Group sessions.** Click the tree button beside the list's heading. Click the sessions that go together; the first is the master, and "Make master" on another moves it. Then *Group*. The arrow on the master folds its threads. The same button edits a group or undoes it.
 
 ![choosing the sessions of a group](docs/grouping.png)
+
+**Shared notes.** The sessions of a group show the same notes. Each note says which session has it, or that it is not assigned yet.
 
 **Send a note.** The paper plane, on a note or beside the text box, lists the sessions of the group. A filled dot means the session is online; one that is offline gets the note when it is back.
 
@@ -32,7 +34,7 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 | done ✓ / not done | finished, with a line on what was done or why not |
 
 A note you only pin starts nothing: Claude sees it in its context the next time you talk.
-A note sent elsewhere stays out of the context of the session it was written on.
+Notes written in, or sent to, another session stay out of a session's context; Claude can still list them.
 
 ## How it flows
 
@@ -41,7 +43,7 @@ you ──▶ extension ──HTTP──▶ server ◀──HTTP── mod ◀�
           card + sidebar     notes, groups     note tool, sent notes as prompts
 ```
 
-Notes are kept per claude.ai session id (`session_…`), as plain JSON in `data/`. A sent note is one record, shown on both pages.
+Notes are kept per claude.ai session id (`session_…`), as plain JSON in `data/`. A note is one record, shown on the pages of the whole group.
 
 **The session list stays claude.ai's.** Nothing in it is moved or rewritten: rows get an attribute, a stylesheet draws the tree, and two small buttons are added. If the page changes and the rows are not recognised, the list looks as it always did.
 

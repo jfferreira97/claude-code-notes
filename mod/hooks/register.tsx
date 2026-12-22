@@ -97,9 +97,9 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'note',
       description:
-        'Sticky notes pinned to THIS session, shown to the person on the session\'s claude.ai page until closed. Use them for what the person ' +
+        'Sticky notes shown to the person on the session\'s claude.ai page until closed. The sessions of a group share them: "list" shows them all. Use them for what the person ' +
         'must not forget (a reminder for in 2-3 days, a decision waiting on them, an open item). action "add" (text), "edit" (id, text), ' +
-        '"remove" (id, once it is done or no longer needed), "list". One short line each, in the person\'s language. The current notes are in the system prompt. ' +
+        '"remove" (id, once it is done or no longer needed), "list". One short line each, in the person\'s language. The ones of this session are in the system prompt; change one written in another session only if the person asks. ' +
         'For a note SENT to this session to work on: "done", "notdone" or "question" (id, text) puts your answer in the note; leave the note there, the person closes it. ' +
         '"send" (to, and id or text) hands a note to another session of the group, which starts working on it; only for work the person wants done there.',
       isDeferred: false,
@@ -169,8 +169,8 @@ export const register: Register = on => {
       }
       const l = await list($)
       const g = await group($).catch(() => undefined)
-      return { result: (msg ? msg + '\n' : '') + (l.map(n => `${n.id}: ${n.text}` + (n.sent ? ` [${n.from ? 'sent here' : 'sent to ' + (g?.sessions.find(s => s.id === n.sent?.to)?.name ?? n.sent.to)}, ${n.sent.state}]` +
-        n.sent.thread.map(t => `\n    ${t.by}: ${t.text}`).join('') : '')).join('\n') || '(no notes)') }
+      return { result: (msg ? msg + '\n' : '') + (l.map(n => `${n.id}: ${n.text}` + (n.from ? ` (written in ${g?.sessions.find(s => s.id === n.from)?.name ?? 'another session'})` : '') + (!n.sent ? (g ? ' [not assigned]' : '') : ` [sent to ${g?.sessions.find(s => s.id === n.sent?.to)?.name ?? n.sent.to}, ${n.sent.state}]` +
+        n.sent.thread.map(t => `\n    ${t.by}: ${t.text}`).join(''))).join('\n') || '(no notes)') }
     } catch (err) {
       return { deny: String((err as Error).message) + ' (start it: node server/server.mjs in the claude-code-notes repo)' }
     }
@@ -181,14 +181,14 @@ export const register: Register = on => {
     const r = await next(e)
     let l: Note[] = [], g: Group | undefined
     const me = await sessionId($)
-    // a note sent to another session is that session's business: it stays out of this one's context ("list" shows it)
-    try { l = (await list($)).filter(n => !n.sent || (n.sent.to === me && n.sent.state !== 'done')); g = await group($) } catch { return r }
+    // a note sent to another session, or written in one, is that session's business: it stays out of this one's context ("list" shows it)
+    try { l = (await list($)).filter(n => (n.sent ? n.sent.to === me && n.sent.state !== 'done' : !n.from)); g = await group($) } catch { return r }
     while (changes.length && (changes.length > 20 || Date.now() - (changes[0]?.at ?? 0) > 6 * 3600e3)) changes.shift()
     if (!l.length && !changes.length && !g) return r
     const label = (s: Group['sessions'][number]) => `"${s.name}"` + (s.id === g?.master ? ' (the master)' : '') + (s.id === me ? ' (this session)' : '')
     const text =
       (g ? `SESSION GROUP: this session is one of a group of lasting sessions the person keeps on claude.ai: ${g.sessions.map(label).join(', ')}. ` +
-        'The master looks over the whole; each thread keeps to its own work. The person sends a note to a session to have it work on something.' + (l.length || changes.length ? '\n\n' : '') : '') +
+        'The master looks over the whole; each thread keeps to its own work. The person sends a note to a session to have it work on something. All of them show the same sticky notes; the ones from the other sessions are read with the `note` tool, "list".' + (l.length || changes.length ? '\n\n' : '') : '') +
       (l.length ? 'STICKY NOTES pinned to this session (the person sees them on the session page; keep them true with the `note` tool, remove one when it is done):\n' +
         l.map(n => `- ${n.id} (${n.at.slice(0, 16).replace('T', ' ')}, by ${n.by}${n.sent ? ', SENT to this session to work on, ' + (n.sent.state === 'question' ? 'waiting for the person to answer you' : n.sent.state) : ''}): ${n.text}`).join('\n') : '') +
       (changes.length ? (l.length ? '\n\n' : '') +

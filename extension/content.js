@@ -24,38 +24,39 @@
     *{box-sizing:border-box}
     .card,.pill,.menu{font:400 13px/18px var(--sans);font-variation-settings:var(--axes);color:var(--fg);-webkit-font-smoothing:antialiased}
     button{all:unset;box-sizing:border-box;cursor:pointer}button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-    .card{display:flex;flex-direction:column;position:relative}
-    .card.float{position:fixed;z-index:2147483000;width:300px;min-width:220px;min-height:90px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden}
-    .card.dock{border-top:1px solid var(--line);padding-bottom:4px}
+    /* the page's own greys, a step up from what is behind; the yellow is only the spine of each note, which turns the colour of its state once a session has it */
+    .card{--y:#f5cf4e;display:flex;flex-direction:column;position:relative}
+    .card.float{position:fixed;z-index:2147483000;width:300px;min-width:220px;min-height:90px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;transition:opacity .12s}.card.float.over{opacity:.55}
+    .card.dock{background:color-mix(in srgb,var(--fg) 3%,transparent);border:1px solid var(--line);border-radius:12px;padding-bottom:2px}
     .head{display:flex;align-items:center;gap:2px;height:36px;flex:none;padding:0 6px 0 12px;user-select:none}
-    .float .head{cursor:move}.dock .head{padding-left:10px}
+    .head{cursor:grab}.dock .head{padding-left:10px}
     .head .t{flex:1;min-width:0;display:flex;align-items:center;gap:6px;font-size:12px;font-variation-settings:var(--strong);font-weight:500;color:var(--fg2)}
-    .head .t b{font-weight:inherit;color:var(--ph)}.head .t.fold{cursor:pointer}.head .t.fold:hover{color:var(--fg)}
+    .head .t b{font-weight:inherit;color:var(--ph)}.head .t.fold{cursor:pointer;flex:0 1 auto}.head .where{margin-left:auto}.head .t.fold:hover{color:var(--fg)}
     .head .t svg{transition:transform .14s ease}.shut .head .t svg{transform:rotate(-90deg)}
     @media (prefers-reduced-motion:reduce){.head .t svg{transition:none}}
     .ib{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;color:var(--fg2)}.ib:hover,.ib.on{background:var(--hover);color:var(--fg)}
     ul{list-style:none;margin:0;padding:0 6px;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent;scrollbar-gutter:stable}
     .card:hover ul,ul:focus-within{scrollbar-color:var(--line) transparent}
-    .float ul{max-height:46vh}.float.sized ul{max-height:none}.float.sized .empty{flex:1}.dock ul{padding:0 0 0 2px}
-    li{position:relative;padding:7px 8px;border-radius:8px}li:hover,li:focus-within{background:var(--fill)}li + li{margin-top:1px}
+    .float ul{max-height:46vh}.float.sized ul{max-height:none}.float.sized .empty{flex:1}.dock ul{padding:0 0 0 6px}
+    li{--c:var(--y);position:relative;padding:7px 9px 7px 15px;border-radius:8px;background:color-mix(in srgb,var(--fg) 5%,transparent);border:1px solid var(--line);transition:background .12s}li:hover,li:focus-within{background:color-mix(in srgb,var(--fg) 8%,transparent)}li + li{margin-top:6px}
+    li::before{content:'';position:absolute;left:5px;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--c)}
     .txt{white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;padding-right:46px}
     li:not(.full) .txt:not([contenteditable]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
     .txt[contenteditable]{outline:1px solid var(--accent);outline-offset:4px;border-radius:4px;padding-right:0}
-    .meta{display:flex;gap:6px;font-size:11px;line-height:16px;color:var(--ph);margin-top:2px;white-space:nowrap}
+    .meta{display:flex;gap:6px;font-size:11px;line-height:16px;color:var(--ph);margin-top:2px;white-space:nowrap;flex-wrap:wrap}
     .meta .nid{font-family:var(--mono);cursor:text;user-select:all;-webkit-user-select:all}.nid.ok{color:var(--good)}
     .lnk{color:var(--fg2);font-size:12px}.lnk:hover{color:var(--fg);text-decoration:underline}.exp[hidden]{display:none}
     .acts{position:absolute;top:4px;right:4px;display:flex;opacity:.55}li:hover .acts,li:focus-within .acts{opacity:1}
     .ask{position:absolute;top:4px;right:4px;display:flex;gap:2px;align-items:center;font-size:12px;background:var(--surface);border-radius:8px;padding-left:8px}
     .ask button,.undo button{padding:3px 8px;border-radius:6px;font-weight:500;font-variation-settings:var(--strong)}.ask button:hover,.undo button:hover{background:var(--hover)}.ask .yes{color:var(--bad)}
-    .sent{margin-top:6px;padding-left:10px;border-left:2px solid var(--line);font-size:12.5px;line-height:17px;--c:var(--fg2)}
-    .sent.working{--c:var(--accent)}.sent.done{--c:var(--good)}.sent.question{--c:var(--warn)}.sent.notdone{--c:var(--bad)}
-    .sent.done,.sent.question,.sent.notdone,.sent.working{border-left-color:color-mix(in srgb,var(--c) 55%,transparent)}
+    .sent{margin-top:6px;font-size:12.5px;line-height:17px}
+    li.to-sent,li.to-received{--c:var(--fg2)}li.to-working{--c:var(--accent)}li.to-done{--c:var(--good)}li.to-question{--c:var(--warn)}li.to-notdone{--c:var(--bad)}
     .sent .st{font-size:12px;font-weight:500;font-variation-settings:var(--strong);color:var(--c)}
     .sent .say{margin-top:3px;white-space:pre-wrap;overflow-wrap:anywhere}.sent .say.me{color:var(--fg2)}
     .field{border:1px solid var(--line);border-radius:10px;background:var(--fill)}.field:focus-within{border-color:color-mix(in srgb,var(--fg) 30%,transparent)}
     textarea{all:unset;display:block;box-sizing:border-box;width:100%;padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent;cursor:text}
     textarea::placeholder{color:var(--ph)}.sent .field{margin-top:6px;border-radius:8px}.sent textarea{padding:4px 8px}
-    .add{flex:none;padding:6px 8px 8px;position:relative}.dock .add{padding:6px 2px 4px}
+    .add{flex:none;padding:6px 8px 8px;position:relative}.dock .add{padding:6px 8px 6px 6px}
     .add textarea{min-height:30px}.add .row{display:flex;align-items:center;padding:0 4px 4px}.add .row .sp{flex:1}
     .add .grip{position:absolute;left:0;right:0;top:0;height:7px;cursor:ns-resize}.add .grip:hover::after{content:"";position:absolute;left:50%;top:2px;width:28px;height:3px;margin-left:-14px;border-radius:2px;background:var(--line)}
     .lang{font-size:11px;color:var(--ph);padding:3px 5px;border-radius:6px}.lang:hover{background:var(--hover);color:var(--fg)}
@@ -69,6 +70,11 @@
     .rz.tl,.rz.tr,.rz.bl,.rz.br{width:12px;height:12px;z-index:3}.rz.tl{top:0;left:0;cursor:nwse-resize}.rz.br{bottom:0;right:0;cursor:nwse-resize}
     .rz.tr{top:0;right:0;cursor:nesw-resize}.rz.bl{bottom:0;left:0;cursor:nesw-resize}
     .pill{position:fixed;z-index:2147483000;display:flex;align-items:center;gap:6px;height:28px;padding:0 10px;font-size:12px;background:var(--surface);border:1px solid var(--line);border-radius:999px;cursor:pointer;box-shadow:var(--shadow)}
+    .veil{position:fixed;inset:0;z-index:2147483001}
+    .slot{position:fixed;z-index:2147482999;pointer-events:none;border:1.5px dashed color-mix(in srgb,var(--accent) 45%,transparent);border-radius:12px;transition:background .12s,border-color .12s}
+    .slot.in{border:1.5px solid var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent)}
+    .card.pop{animation:pop .2s cubic-bezier(.2,1.4,.4,1)}@keyframes pop{from{transform:scale(.96);opacity:.5}}
+    @media (prefers-reduced-motion:reduce){.card.pop{animation:none}.slot{transition:none}}
     .menu{position:fixed;z-index:2147483001;width:240px;max-height:50vh;overflow-y:auto;padding:5px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);scrollbar-width:thin;scrollbar-color:var(--line) transparent}
     .menu .h{padding:4px 8px 5px;font-size:12px;color:var(--fg2)}
     .menu button{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border-radius:7px}.menu button:hover,.menu button:focus-visible{background:var(--hover);outline:none}
@@ -78,8 +84,8 @@
   // the notes, and the menus they open (apart, on the page itself: a panel would cut a menu off), each in a shadow root so
   // claude.ai's styles and ours never mix
   const mk = (id, inner) => { const h = document.createElement('div'); h.id = id; const r = h.attachShadow({ mode: 'open' }); r.innerHTML = STYLE + inner; return [h, r]; };
-  const [host, root] = mk('claude-code-notes', '<div class="wrap"></div>'), [popHost, pop] = mk('claude-code-notes-menu', '<div class="tos"></div>');
-  const wrap = root.querySelector('.wrap'), tos = pop.querySelector('.tos');
+  const [host, root] = mk('claude-code-notes', '<div class="wrap"></div>'), [popHost, pop] = mk('claude-code-notes-menu', '<div class="tos"></div><div class="drop"></div>');
+  const wrap = root.querySelector('.wrap'), tos = pop.querySelector('.tos'), drop = pop.querySelector('.drop');
   // what is done in the notes is not the page's business (its shortcuts, its drag and drop, its focus rules)
   for (const t of ['pointerdown', 'mousedown', 'click', 'dblclick', 'keydown', 'keyup', 'keypress', 'paste']) for (const h of [host, popHost]) h.addEventListener(t, (e) => e.stopPropagation());
   function theme() {
@@ -94,7 +100,7 @@
   // ---- where the notes are: 'right' (the side panel or the activity panel, whichever is open), 'left' (the session list) or 'float'
   let mode = 'right', dockH = 340, peek = false, shape = '';
   // the panel's own box is a flex column: the notes are one more item in it, so the page makes the room by itself
-  const seat = () => {
+  const seat = (mode) => {
     const fits = (el) => el && el.offsetWidth > 120 && el.getBoundingClientRect().right > 60;
     if (mode === 'left') { const foot = document.querySelector('.dframe-sidebar .df-bottom-tray'); return fits(foot?.parentElement) ? { parent: foot.parentElement, before: foot } : null; }
     const parent = mode === 'right' && ['[data-perf-region=side_pane]', '[data-epitaxy-rail-column] aside'].map((q) => [...document.querySelectorAll(q)].find(fits)).find(Boolean);
@@ -102,7 +108,7 @@
   };
   // puts the notes where they belong now, and says whether that changed. A closed panel leaves the small pill on the page.
   function mount() {
-    const at = seat(), parent = at?.parent || document.documentElement, is = at ? 'dock' : mode === 'float' ? 'float' : peek ? 'float' : 'pill';
+    const at = seat(mode), parent = at?.parent || document.documentElement, is = at ? 'dock' : mode === 'float' ? 'float' : peek ? 'float' : 'pill';
     if (at) peek = false;
     if (host.parentElement !== parent || (at && host.nextElementSibling !== at.before)) { parent.insertBefore(host, at?.before || null); typing = busy = false; editing = null; draftSel = null; }
     if (!popHost.isConnected) document.documentElement.append(popHost);
@@ -138,19 +144,22 @@
     try { rec.start(); } catch { rec = null; }
     err = ''; lastHtml = ''; draw();
   }
-  // a click anywhere outside the note being edited ends the edit (saved), like Enter
+  // a click anywhere outside the note being edited ends the edit (saved), like Enter. Not on the heading: a redraw now would take it
+  // from under the mouse that is about to drag it (losing the focus ends the edit there).
   document.addEventListener('pointerdown', (e) => {
     if (!editing || !finishEdit) return;
     const t = root.querySelector(`li[data-id="${editing}"] .txt`);
-    if (t && !e.composedPath().includes(t)) finishEdit(true);
+    const path = e.composedPath(); if (t && !path.includes(t) && !path.includes(root.querySelector('.head'))) finishEdit(true);
   }, true);
 
   const when = (iso) => { const d = new Date(iso); return d.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
   const place = (el) => {
     if (el.classList.contains('dock')) { el.style.maxHeight = `min(${dockH}px, 60vh)`; return; }
-    el.style.top = pos.top + 'px'; el.style.right = pos.right + 'px';
-    if (el.classList.contains('card') && pos.w) { el.style.width = pos.w + 'px'; el.style.height = pos.h + 'px'; el.classList.add('sized'); }
+    if (el.classList.contains('card') && pos.w) { el.style.width = Math.min(pos.w, innerWidth - 10) + 'px'; el.style.height = pos.h + 'px'; el.classList.add('sized'); }
+    // whatever the window's size, the whole heading stays in it
+    el.style.top = Math.max(0, Math.min(pos.top, innerHeight - 40)) + 'px'; el.style.right = Math.max(0, Math.min(pos.right, document.documentElement.clientWidth - el.offsetWidth)) + 'px';
   };
+  addEventListener('resize', () => { const el = wrap.firstElementChild; if (el) place(el); });
 
   // ---- sending a note to a session of the group
   const stateOf = (n) => {
@@ -159,7 +168,7 @@
   };
   function sentHtml(n) {
     const s = n.sent, me = s.to === sid, ask = s.state === 'question' || replying.has(n.id);
-    const where = !me ? '→ ' + esc(ccn.nameOf(s.to)) + ' · ' : n.from ? 'from ' + esc(ccn.nameOf(n.from)) + ' · ' : '';
+    const where = !me || ccn.groupOf(sid) ? '→ ' + esc(ccn.nameOf(s.to)) + ' · ' : ''; // the same words on the page of every session of the group
     return `<div class="sent ${s.state}"><span class="st">${where}${esc(stateOf(n))}</span>${s.thread.map((t) => `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? '' : 'you: '}${esc(t.text)}</div>`).join('')}${ask
       ? '<div class="field"><textarea class="reply" rows="1" maxlength="4000" placeholder="Answer, Enter sends"></textarea></div>'
       : ['done', 'notdone'].includes(s.state) ? '<div><button class="more lnk">Reply</button></div>' : ''}</div>`;
@@ -191,7 +200,7 @@
   // where the notes live
   function placeMenu(btn) {
     const row = (m, ic, name) => `<button role="menuitemradio" aria-checked="${mode === m}" data-mode="${m}">${ic}<span class="n">${name}</span><span class="r">${mode === m ? TICK : ''}</span></button>`;
-    menu(btn, row('right', RIGHT, 'In the right panel') + row('left', LEFT, 'In the session list') + row('float', FLOAT, 'Floating'), (b) => {
+    menu(btn, row('left', LEFT, 'Left panel') + row('right', RIGHT, 'Right panel') + row('float', FLOAT, 'Floating'), (b) => {
       mode = b.dataset.mode; open = true; peek = false; typing = busy = false; editing = null; chrome.storage.local.set({ mode, open }); mount(); lastHtml = ''; draw();
     });
   }
@@ -211,14 +220,14 @@
     }
     if (!changed && (editing || busy || typing)) return; // never redraw under the person's typing, dragging or resizing
     const dock = is === 'dock', shut = dock && !open;
-    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full' : ''}"><div class="txt" title="Click to edit">${esc(n.text)}</div><button class="exp lnk" hidden>${full.has(n.id) ? 'Show less' : 'Show more'}</button>
-      <div class="meta"><span>${n.by === 'claude' ? 'Claude' : 'you'}</span><span>${when(n.at)}</span><span class="nid" title="Click to copy">#${n.id}</span></div>${n.sent ? sentHtml(n) : ''}${asking === n.id
+    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + n.sent.state : ''}"><div class="txt" title="Click to edit">${esc(n.text)}</div><button class="exp lnk" hidden>${full.has(n.id) ? 'Show less' : 'Show more'}</button>
+      <div class="meta"><span title="${esc(ccn.groupOf(sid) ? 'Written in ' + ccn.nameOf(n.from || sid) : '')}">${n.by === 'claude' ? 'Claude' : 'you'}</span><span>${when(n.at)}</span><span class="nid" title="Click to copy">#${n.id}</span>${ccn.groupOf(sid) && !n.sent ? '<span class="free">not assigned</span>' : ''}</div>${n.sent ? sentHtml(n) : ''}${asking === n.id
       ? '<div class="ask">Close? <button class="yes">Yes</button><button class="no">No</button></div>'
       : `<div class="acts"><button class="ib go" title="${n.sent ? 'Send again, or to another session' : 'Send to a session'}" aria-label="Send this note to a session">${PLANE}</button><button class="ib x" title="Close this note" aria-label="Close this note">${CROSS}</button></div>`}</li>`;
     const count = shown().length, title = `Notes${count ? ` <b>${count}</b>` : ''}`;
-    const html = `<div class="card ${dock ? 'dock' : 'float'}${shut ? ' shut' : ''}"><div class="head">${dock ? `<button class="t fold" aria-expanded="${!shut}">${title}${DOWN}</button>` : `<span class="t">${title}</span>`}<button class="ib where" title="Where the notes are" aria-label="Where the notes are">${{ left: LEFT, right: RIGHT, float: FLOAT }[mode]}</button>${dock ? '' : `<button class="ib min" title="Minimize" aria-label="Minimize">${MINUS}</button>`}</div>
+    const html = `<div class="card ${dock ? 'dock' : 'float'}${shut ? ' shut' : ''}"><div class="head" title="Drag to a side panel, or anywhere">${dock ? `<button class="t fold" title="${shut ? 'Show the notes' : 'Fold the notes'}" aria-expanded="${!shut}">${title}${DOWN}</button>` : `<span class="t">${title}</span>`}<button class="ib where" title="Where the notes are" aria-label="Where the notes are">${{ left: LEFT, right: RIGHT, float: FLOAT }[mode]}</button>${dock ? '' : `<button class="ib min" title="Minimize" aria-label="Minimize">${MINUS}</button>`}</div>
       ${shut ? '' : `${err ? `<div class="err">${esc(err)}</div>` : ''}
-      ${count ? `<ul>${shown().map(noteHtml).join('')}</ul>` : (err ? '' : `<div class="empty">${loaded ? 'No notes in this session.' : 'Loading…'}</div>`)}
+      ${count ? `<ul>${shown().map(noteHtml).join('')}</ul>` : (err ? '' : `<div class="empty">${loaded ? 'No notes yet.' : 'Loading…'}</div>`)}
       ${[...closing.values()].map((c) => `<div class="undo" data-id="${c.note.id}"><span>Closed: ${esc(c.note.text.slice(0, 60))}</span><button>Undo</button></div>`).join('')}
       <div class="add"><div class="grip" title="Drag to make room"></div><div class="field"><textarea rows="1" placeholder="Add a note" title="Enter saves, Shift+Enter makes a new line" maxlength="${MAX}"></textarea>
         <div class="row"><button class="ib mic${rec ? ' on' : ''}" title="${rec ? 'Listening… click to stop' : 'Dictate'}" aria-label="Dictate">${MIC}</button><button class="lang" title="Dictation language">${micLang.slice(0, 2).toUpperCase()}</button><span class="sp"></span>${draft.length > MAX - 300 ? `<span class="hint">${draft.length}/${MAX}</span>` : ''}<button class="ib go${draft.trim() ? ' ready' : ''}" title="Send to a session" aria-label="Send what is written to a session">${PLANE}</button></div></div></div>`}
@@ -232,7 +241,7 @@
     const min = card.querySelector('.min'); if (min) min.onclick = () => { settle(); if (mode === 'float') { open = false; chrome.storage.local.set({ open }); } peek = false; draw(); };
     const fold = card.querySelector('.fold'); if (fold) fold.onclick = () => { settle(); open = !open; chrome.storage.local.set({ open }); draw(); };
     const where = card.querySelector('.where'); where.onclick = () => placeMenu(where);
-    if (!dock) drag(card, card.querySelector('.head'));
+    drag(card.querySelector('.head'));
     card.querySelectorAll('.rz').forEach((h) => (dock ? dockSize(card, h) : resize(card, h, h.dataset.d)));
     if (shut) return;
     card.querySelectorAll('li').forEach((li) => {
@@ -338,13 +347,66 @@
     };
   }
 
-  function drag(card, handle) {
+  // follows the mouse until its button is up. A veil over the page keeps the moves coming when it passes over a frame (an artifact, say).
+  function track(cursor, move, done) {
+    const veil = document.createElement('div'); veil.className = 'veil'; veil.style.cursor = cursor; drop.append(veil); busy = true;
+    const end = (kept, m) => { busy = false; drop.innerHTML = ''; for (const [t, f] of on) removeEventListener(t, f, true); done(kept, m); };
+    const on = [['mousemove', (m) => (m.buttons & 1 ? move(m) : end(true, m))], ['mouseup', (m) => { if (!m.button) end(true, m); }],
+      ['keydown', (k) => { if (k.key === 'Escape') { k.preventDefault(); k.stopImmediatePropagation(); end(false); } }]];
+    for (const [t, f] of on) addEventListener(t, f, true);
+  }
+
+  // the panels the notes can be dropped in now, and the box they would take there
+  const slots = () => ['left', 'right'].flatMap((side) => {
+    const at = seat(side); if (!at) return [];
+    const r = at.parent.getBoundingClientRect(), bottom = at.before ? at.before.getBoundingClientRect().top : r.bottom, h = Math.min(dockH, innerHeight * 0.6, bottom - r.top);
+    return [{ side, r, box: { left: r.left + 6, top: bottom - h, width: r.width - 12, height: h - 6 } }];
+  });
+  const inside = (m, r) => m.clientX >= r.left && m.clientX <= r.left + r.width && m.clientY >= r.top && m.clientY <= r.top + r.height;
+
+  // Drag the heading: out of a panel the notes float, over a panel its place lights up, and dropped there they are part of it.
+  // Escape puts them back. A drag that starts over a panel takes it only at that place, so floating notes can be moved about above it.
+  function drag(handle) {
     handle.onmousedown = (e) => {
-      if (e.target.closest('button')) return;
-      const sx = e.clientX, sy = e.clientY, start = { ...pos }; busy = true;
-      const move = (m) => { pos = { ...pos, right: Math.max(0, start.right - (m.clientX - sx)), top: Math.max(0, start.top + (m.clientY - sy)) }; place(card); };
-      const up = () => { busy = false; removeEventListener('mousemove', move); removeEventListener('mouseup', up); chrome.storage.local.set({ pos }); };
-      addEventListener('mousemove', move); addEventListener('mouseup', up);
+      if (e.button || (e.target.closest('button') && !e.target.closest('.fold'))) return;
+      const from = { x: e.clientX, y: e.clientY }, wait = (m) => { if (!(m.buttons & 1)) return stop(); if (Math.hypot(m.clientX - from.x, m.clientY - from.y) > 5) { stop(); lift(m, { clientX: from.x, clientY: from.y }); } };
+      const stop = () => { removeEventListener('mousemove', wait, true); removeEventListener('mouseup', stop, true); };
+      addEventListener('mousemove', wait, true); addEventListener('mouseup', stop, true);
+    };
+    const lift = (e, down) => {
+      const before = { mode, pos, open }, r = wrap.querySelector('.card').getBoundingClientRect(), W = document.documentElement.clientWidth;
+      const redraw = () => { typing = busy = false; editing = null; draftSel = null; lastHtml = ''; draw(); };
+      closeTos();
+      if (host.classList.contains('dock')) {
+        const w = pos.w || 300, grip = Math.min(Math.max(e.clientX - r.left, 24), w - 80);
+        mode = 'float'; open = true; pos = { ...pos, right: W - (e.clientX - grip + w), top: e.clientY - 18 }; down = e; redraw();
+      }
+      const start = { ...pos }, home = new Set(slots().filter((s) => inside(e, s.r)).map((s) => s.side)); let over = null;
+      const aim = (m) => {
+        const all = slots(); over = null;
+        for (const s of all) { if (!inside(m, s.r)) home.delete(s.side); else if (!home.has(s.side) || inside(m, s.box)) over = s.side; }
+        return all;
+      };
+      const show = (m) => {
+        const all = aim(m);
+        drop.querySelectorAll('.slot').forEach((el) => { if (!all.some((s) => s.side === el.dataset.side)) el.remove(); });
+        for (const s of all) {
+          let el = drop.querySelector(`.slot[data-side=${s.side}]`); if (!el) { el = document.createElement('div'); el.dataset.side = s.side; drop.append(el); }
+          el.className = 'slot' + (over === s.side ? ' in' : ''); for (const k in s.box) el.style[k] = s.box[k] + 'px';
+        }
+      };
+      const move = (m) => {
+        pos = { ...start, right: Math.min(Math.max(0, start.right - (m.clientX - down.clientX)), W - (wrap.querySelector('.card')?.offsetWidth || 300)), top: Math.min(Math.max(0, start.top + (m.clientY - down.clientY)), innerHeight - 40) };
+        show(m); const card = wrap.querySelector('.card'); if (card) { place(card); card.classList.toggle('over', !!over); }
+      };
+      track('grabbing', move, (kept, m) => {
+        if (m) aim(m); // a panel may have closed under a mouse that did not move
+        if (!kept) ({ mode, pos, open } = before);
+        else { open = true; peek = false; if (over) { mode = over; pos = before.pos; } else mode = 'float'; }
+        chrome.storage.local.set({ mode, pos, open }); redraw();
+        if (!kept || over) wrap.querySelector('.card')?.classList.add('pop');
+      });
+      move(e);
     };
   }
 
@@ -352,10 +414,9 @@
   function dockSize(card, handle) {
     handle.onmousedown = (e) => {
       e.preventDefault(); e.stopPropagation();
-      const sy = e.clientY, h0 = card.getBoundingClientRect().height; busy = true;
+      const sy = e.clientY, h0 = card.getBoundingClientRect().height, was = dockH;
       const move = (m) => { dockH = Math.round(Math.min(Math.max(140, h0 - (m.clientY - sy)), innerHeight * 0.6)); place(card); };
-      const up = () => { busy = false; removeEventListener('mousemove', move); removeEventListener('mouseup', up); chrome.storage.local.set({ dockH }); };
-      addEventListener('mousemove', move); addEventListener('mouseup', up);
+      track('ns-resize', move, (kept) => { if (!kept) { dockH = was; place(card); } chrome.storage.local.set({ dockH }); });
     };
   }
 
@@ -363,21 +424,20 @@
   function resize(card, handle, d) {
     handle.onmousedown = (e) => {
       e.preventDefault(); e.stopPropagation();
-      const r = card.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, start = { ...pos, w: r.width, h: r.height }; busy = true;
+      const r = card.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, start = { ...pos, w: r.width, h: r.height }, was = pos;
       const move = (m) => {
         const dx = m.clientX - sx, dy = m.clientY - sy, p = { ...start };
         if (d.includes('l')) p.w = start.w - dx;
         if (d.includes('r')) { p.w = start.w + dx; p.right = start.right - dx; }
         if (d.includes('b')) p.h = start.h + dy;
         if (d.includes('t')) { p.h = start.h - dy; p.top = start.top + dy; }
-        p.w = Math.min(Math.max(220, p.w), innerWidth - 10); p.h = Math.min(Math.max(90, p.h), innerHeight - 10);
+        p.w = Math.min(Math.max(220, p.w), innerWidth - (d.includes('l') ? start.right : 10)); p.h = Math.min(Math.max(90, p.h), innerHeight - 10);
         if (d.includes('r')) p.right = start.right + start.w - p.w;
         if (d.includes('t')) p.top = start.top + start.h - p.h;
         p.right = Math.max(0, p.right); p.top = Math.max(0, p.top);
         pos = p; place(card);
       };
-      const up = () => { busy = false; removeEventListener('mousemove', move); removeEventListener('mouseup', up); chrome.storage.local.set({ pos }); };
-      addEventListener('mousemove', move); addEventListener('mouseup', up);
+      track(getComputedStyle(handle).cursor, move, (kept) => { if (!kept) { pos = was; if (!pos.w) { card.style.width = card.style.height = ''; card.classList.remove('sized'); } place(card); } chrome.storage.local.set({ pos }); });
     };
   }
 

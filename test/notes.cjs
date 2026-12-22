@@ -26,7 +26,7 @@ require('./harness.cjs')(async ({ ctx, ok, as, SID }) => {
   ok(await at() === 'side' && (await box('.pane .body')).y + (await box('.pane .body')).height <= (await box('#claude-code-notes')).y + 1 && Math.abs((await box('#claude-code-notes')).y + (await box('#claude-code-notes')).height - (await box('.pane')).height) < 2, 'the side panel open instead, they are at the bottom of that one, over nothing');
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/side.png' });
   await page.evaluate(() => { document.querySelector('.pane').hidden = true; document.querySelector('.rail').hidden = false; }); await page.waitForTimeout(500);
-  await put('In the session list');
+  await put('Left panel');
   ok(await at() === 'list' && (await box('#claude-code-notes')).y + (await box('#claude-code-notes')).height <= (await box('.df-bottom-tray')).y + 1, 'they go to the session list, above its foot');
   ok((await box('.dframe-nav-scroll')).height + (await box('.dframe-nav-scroll')).y <= (await box('#claude-code-notes')).y + 1, 'and cover none of it');
   const long = await api('/notes', 'POST', { text: Array.from({ length: 14 }, (_, i) => 'line ' + (i + 1)).join('\n'), by: 'claude' }), li = card.locator(`li[data-id="${long.id}"]`);
@@ -37,7 +37,7 @@ require('./harness.cjs')(async ({ ctx, ok, as, SID }) => {
   await card.locator('.fold').click();
   ok((await box('#claude-code-notes')).height < 50, 'folds to its heading'); await card.locator('.fold').click();
   ok(await card.locator('.add textarea').inputValue() === 'half a thought', 'and keeps what was being typed');
-  await put('In the right panel');
+  await put('Right panel');
   ok(await at() === 'panel', 'and back to the right');
   await page.evaluate(() => { document.querySelector('.rail').hidden = true; });
   const pill = page.locator('#claude-code-notes .pill'); await pill.waitFor();
@@ -49,6 +49,45 @@ require('./harness.cjs')(async ({ ctx, ok, as, SID }) => {
   ok(await at() === 'panel' && await card.isVisible(), 'they survive the page rebuilding the panel');
   await put('Floating');
   ok(await at() === 'page', 'and they float');
+
+  // ---- dragged by the heading
+  const slot = page.locator('#claude-code-notes-menu .slot.in'), mid = async (q) => { const b = await box(q); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  const grab = async () => { const b = await card.locator('.head').boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + 18); await page.mouse.down(); };
+  await grab(); await page.mouse.move(...(await mid('.dframe-nav-scroll')), { steps: 8 });
+  ok(await slot.count() === 1 && await at() === 'page', 'dragged over the session list, their place there lights up');
+  await page.mouse.up(); await page.waitForTimeout(300);
+  ok(await at() === 'list' && !(await page.locator('#claude-code-notes-menu .slot').count()), 'dropped, they are in it');
+  await grab(); await page.mouse.move(560, 300, { steps: 8 });
+  ok(await at() === 'page' && !(await slot.count()), 'dragged out, they float under the mouse');
+  await page.keyboard.press('Escape'); await page.mouse.up(); await page.waitForTimeout(300);
+  ok(await at() === 'list', 'Escape puts them back');
+  await grab(); await page.mouse.move(...(await mid('.rail')), { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(300);
+  ok(await at() === 'panel' && await card.locator('.add textarea').inputValue() === 'half a thought', 'from one side to the other, still with what was being typed');
+  await card.locator('.fold').click();
+  ok((await box('#claude-code-notes')).height < 50, 'a plain click on the title still folds them'); await card.locator('.fold').click();
+  await grab(); await page.mouse.move(560, 200, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(300);
+  const f = await card.boundingBox();
+  ok(await at() === 'page' && f.x < 560 && f.x + f.width > 560 && Math.abs(f.y + 18 - 200) < 8, 'dropped on the page, they stay floating there');
+  // what a tester broke
+  const t1 = card.locator(`li[data-id="${note.id}"] .txt`); await t1.click(); await page.keyboard.type(' ok');
+  await grab(); await page.mouse.move(560, 420, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(500);
+  ok(Math.abs((await card.boundingBox()).y + 18 - 420) < 8 && (await api('/notes')).some((n) => n.text.endsWith(' ok')), 'dragged while a note is being edited: it moves, and the edit is saved');
+  await page.setViewportSize({ width: 700, height: 380 }); await page.waitForTimeout(200);
+  const s = await card.locator('.head').boundingBox();
+  ok(s.x >= 0 && s.x + s.width <= 700 && s.y >= 0 && s.y + s.height <= 385, 'a smaller window keeps their heading in it');
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await put('Right panel'); await page.evaluate(() => { document.querySelector('.rail').hidden = true; }); await pill.click();
+  await grab(); await page.mouse.move(520, 260, { steps: 6 });
+  await page.mouse.down({ button: 'right' }); await page.mouse.up({ button: 'right' }); await page.mouse.move(540, 280, { steps: 3 }); await page.mouse.up();
+  await page.evaluate(() => { document.querySelector('.rail').hidden = false; }); await page.waitForTimeout(500);
+  ok(await at() === 'page' && Math.abs((await card.boundingBox()).y + 18 - 280) < 8, 'opened from the pill and dragged away they stay there, and another button does not drop them');
+  await grab(); await page.mouse.move(...(await mid('.rail')), { steps: 6 }); await page.evaluate(() => { document.querySelector('.rail').hidden = true; }); await page.mouse.up(); await page.waitForTimeout(400);
+  ok(await card.isVisible() && await at() === 'page', 'a panel that closed under the mouse does not swallow them');
+  await page.evaluate(() => { document.querySelector('.rail').hidden = false; });
+  const e0 = await card.boundingBox();
+  await page.mouse.move(e0.x + 2, e0.y + e0.height / 2); await page.mouse.down(); await page.mouse.move(1, e0.y + e0.height / 2, { steps: 5 }); await page.keyboard.press('Escape'); await page.mouse.up(); await page.waitForTimeout(200);
+  ok(Math.abs((await card.boundingBox()).width - e0.width) < 2, 'Escape gives back the size too');
+  await grab(); await page.mouse.move(560, 60, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(300);
   await card.locator('.add textarea').fill(''); await api('/notes/' + long.id + '?by=claude', 'DELETE'); await page.evaluate(() => document.activeElement?.blur());
   await li.waitFor({ state: 'detached' });
 
@@ -79,7 +118,7 @@ require('./harness.cjs')(async ({ ctx, ok, as, SID }) => {
   ok(!(await onServer()) && !(await card.locator('.undo').count()), 'the person closes a note (after the undo time)');
 
   const ev = (await api('/events?after=0')).events.map((e) => e.kind).join(',');
-  ok(ev === 'edited,added,closed', 'Claude is told: ' + ev);
+  ok(ev === 'edited,added,edited,closed', 'Claude is told: ' + ev);
   await page.goto('https://claude.ai/new');
   await page.waitForTimeout(1500);
   ok(!(await page.locator('#claude-code-notes').count()), 'no card outside a session page');

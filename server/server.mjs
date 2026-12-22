@@ -4,7 +4,8 @@
 //
 //   node server/server.mjs            PORT=8260 HOST=127.0.0.1 DATA=./data NOTES_TOKEN=(optional) NOTES_HOSTS=(extra host names, comma separated)
 //
-// GET    /s/:sid/notes                             -> the session's notes, then the ones other sessions' pages sent to it (with `from`)
+// GET    /s/:sid/notes                             -> the notes of its whole group, oldest first (`from`: the session it was written in, when
+//                                                     another); in no group, its own. Any session of the group can change any of them.
 // POST   /s/:sid/notes            { text, by, to } -> note (with `to`, it is sent to that session at once)
 // PATCH  /s/:sid/notes/:id        { text, by }     -> note
 // DELETE /s/:sid/notes/:id?by=person               -> { ok }
@@ -42,10 +43,16 @@ const store = new Map();
 for (const f of readdirSync(DATA)) { const m = f.match(/^([\w-]{4,80})\.json$/); if (m) store.set(m[1], readJson(join(DATA, f), [])); }
 const load = (sid) => store.get(sid) || [];
 const save = (sid, notes) => { store.set(sid, notes); writeJson(file(sid, '.json'), notes); };
-// a sent note stays in the list of the page it was written on; the session it went to sees the same record
+// a note stays in the file of the session it was written in; the others see, and change, that same record
 const incoming = (sid) => [...store].filter(([owner]) => owner !== sid)
   .flatMap(([owner, notes]) => notes.filter((n) => n.sent?.to === sid).map((n) => ({ ...n, from: owner })));
-const ownerOf = (sid, id) => (load(sid).some((n) => n.id === id) ? sid : incoming(sid).find((n) => n.id === id)?.from);
+// the sessions of a group share their notes
+const visible = (sid) => {
+  const mates = new Set(groups.find((g) => g.sessions.some((s) => s.id === sid))?.sessions.map((s) => s.id).filter((x) => x !== sid));
+  return [...load(sid), ...[...mates].flatMap((m) => load(m).map((n) => ({ ...n, from: m }))), ...incoming(sid).filter((n) => !mates.has(n.from))]
+    .sort((a, b) => a.at.localeCompare(b.at));
+};
+const ownerOf = (sid, id) => { const n = visible(sid).find((x) => x.id === id); return n && (n.from || sid); };
 
 const events = (sid) => existsSync(file(sid, '.events.jsonl'))
   ? readFileSync(file(sid, '.events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
@@ -148,7 +155,7 @@ createServer(async (req, res) => {
     return send(res, 200, [...load(sid).filter((n) => n.sent?.to === sid), ...incoming(sid)].filter((n) => ['sent', 'received'].includes(n.sent.state)));
   }
   if (what !== 'notes') return send(res, 404, { error: 'not found' });
-  if (req.method === 'GET' && !id) return send(res, 200, [...load(sid), ...incoming(sid)]);
+  if (req.method === 'GET' && !id) return send(res, 200, visible(sid));
   if (req.method === 'POST' && !id) {
     const b = await body(req), text = clean(b.text);
     if (!text) return send(res, 400, { error: 'text' });
