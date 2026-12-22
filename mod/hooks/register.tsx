@@ -91,27 +91,39 @@ async function relay($: EngineInterface) {
 // the person's recent changes, kept 6 hours (the last 20), for the system prompt
 const changes: { at: number; line: string }[] = []
 
+const NOTE_TOOL: Parameters<EngineInterface['tool']['register']>[0] = {
+  name: 'note',
+  description:
+    'Sticky notes shown to the person on the session\'s claude.ai page until closed. The sessions of a group share them: "list" shows them all. Use them for what the person ' +
+    'must not forget (a reminder for in 2-3 days, a decision waiting on them, an open item). action "add" (text), "edit" (id, text), ' +
+    '"remove" (id, once it is done or no longer needed), "list". One short line each, in the person\'s language. The ones of this session are in the system prompt; change one written in another session only if the person asks. ' +
+    'For a note SENT to this session to work on: "done", "notdone" or "question" (id, text) puts your answer in the note; leave the note there, the person closes it. ' +
+    '"send" (to, and id or text) hands a note to another session of the group, which starts working on it; only for work the person wants done there.',
+  isDeferred: false,
+  inputSchema: {
+    type: 'object',
+    properties: { action: { type: 'string', enum: ['add', 'edit', 'remove', 'list', 'done', 'notdone', 'question', 'send'] }, id: { type: 'string' }, text: { type: 'string' },
+      to: { type: 'string', description: 'send: the name of the session, as the group lists it' } },
+    required: ['action'],
+    additionalProperties: false,
+  },
+}
+// claude.ai sends a session its list of MCP servers, this tool's own among them; Claude Code then drops ours and, in a Remote Control
+// session, refuses the one sent: notes still arrived but could not be answered. So the tool is put back whenever it is gone.
+let restoring = false
+async function keepTool($: EngineInterface) {
+  if (restoring) return
+  restoring = true
+  try {
+    if (!(await $.tool.list()).some(t => t.name === 'mcp__session-notes__note')) await $.tool.register(NOTE_TOOL)
+  } finally { restoring = false }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'notes', description: 'Show this session\'s sticky notes' })
-    await $.tool.register({
-      name: 'note',
-      description:
-        'Sticky notes shown to the person on the session\'s claude.ai page until closed. The sessions of a group share them: "list" shows them all. Use them for what the person ' +
-        'must not forget (a reminder for in 2-3 days, a decision waiting on them, an open item). action "add" (text), "edit" (id, text), ' +
-        '"remove" (id, once it is done or no longer needed), "list". One short line each, in the person\'s language. The ones of this session are in the system prompt; change one written in another session only if the person asks. ' +
-        'For a note SENT to this session to work on: "done", "notdone" or "question" (id, text) puts your answer in the note; leave the note there, the person closes it. ' +
-        '"send" (to, and id or text) hands a note to another session of the group, which starts working on it; only for work the person wants done there.',
-      isDeferred: false,
-      inputSchema: {
-        type: 'object',
-        properties: { action: { type: 'string', enum: ['add', 'edit', 'remove', 'list', 'done', 'notdone', 'question', 'send'] }, id: { type: 'string' }, text: { type: 'string' },
-          to: { type: 'string', description: 'send: the name of the session, as the group lists it' } },
-        required: ['action'],
-        additionalProperties: false,
-      },
-    })
-    $.clock.every(POLL_MS, () => { relay($).catch(() => {}); pickUp($).catch(() => {}) })
+    await $.tool.register(NOTE_TOOL)
+    $.clock.every(POLL_MS, () => { relay($).catch(() => {}); keepTool($).catch(() => {}).then(() => pickUp($)).catch(() => {}) })
     return next(e)
   })
 
