@@ -18,11 +18,11 @@ body{margin:0;height:100vh;display:flex;font:14px/19px system-ui;color:var(--fg)
 .sb-head{display:flex;align-items:center;min-height:32px;padding:0 4px 0 10px;font-size:12px}.sb-head h2{flex:1;margin:0;font:inherit;opacity:.7}
 .cds-btn{all:unset;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;opacity:.7;cursor:pointer}.cds-btn:hover{background:var(--hover);opacity:1}
 .df-drag-shiftable{position:relative;height:33px}
-.sb-row-main{display:flex;align-items:center;height:32px;box-sizing:border-box;padding:0 34px 0 10px;border-radius:8px;color:inherit;text-decoration:none;font-size:13.5px}
-.sb-row-main:hover{background:var(--hover)}.sb-row-main[aria-current]{background:var(--on)}
+.sb-row-main{flex:1;min-width:0;display:flex;align-items:center;height:32px;box-sizing:border-box;padding:0 34px 0 10px;border-radius:8px;color:inherit;text-decoration:none;font-size:13.5px}
+
 .dframe-fade-label{min-width:0;flex:1;overflow:hidden;white-space:nowrap;mask:linear-gradient(90deg,#000 85%,transparent)}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden}
-ul{list-style:none;margin:0;padding:0}.sb-row{position:relative}.cds-btn-back{display:none}
+ul{list-style:none;margin:0;padding:0}.sb-row{position:relative;height:32px;display:flex;align-items:center;border-radius:8px}.sb-row:hover{background:var(--hover)}.sb-row:has([aria-current]){background:var(--on)}.cds-btn-back{display:none}
 .end{position:absolute;right:4px;top:4px}
 </style></head><body>
 <div class="cds-root [--session-rail-w:20rem]"><div class="dframe-sidebar" role="complementary" aria-label="Sidebar"><div class="side-body"><div class="dframe-nav-scroll"><div id="lists" style="display:contents"><div class="group/section" id="pins" data-pinned-list hidden></div><div class="df-recents-anchor"><div class="group/section" id="list"></div></div></div></div><div class="df-bottom-tray">You</div></div></div>

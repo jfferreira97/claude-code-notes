@@ -92,17 +92,27 @@ let tidyFrom = 0 // not before this: the usage limit is on
 let workedAt = 0 // when the last turn of real work ended; 0: none since the start, or since it was last made light
 let tidying: { askedAt: number; turnId?: string; ready?: boolean } | undefined
 const TIDY = '[sheet, then compact]'
+let asked = false // on the page: now, however long it is
+let compacted: { at: number; from: number } | undefined
+// when it will be compacted if nobody uses it: said on the page, so that it is no surprise
+async function dueAt($: EngineInterface, tokens: number): Promise<number | undefined> {
+  if (tidying || !workedAt || tokens < HEAVY) return undefined
+  const s = await sheet($)
+  return s.at && s.of === (await sessionId($)) ? Math.max(workedAt + IDLE_MS, tidyFrom + 5 * 60_000) : undefined
+}
 async function tidy($: EngineInterface, tokens: number) {
   if (busy) return
   if (tidying?.ready) {
     tidying = undefined
     workedAt = 0
+    compacted = { at: Date.now(), from: tokens }
     await $.session.compact({ instructions: 'The session sheet is put back in the context after this, so do not repeat what it says. Keep what it lacks: work that is not finished, background jobs that are running, the last things the person said, and the exact paths and ids in use.' })
     return
   }
-  if (tidying || !workedAt || Date.now() < tidyFrom + 5 * 60_000 || tokens < HEAVY || Date.now() - workedAt < IDLE_MS) return
-  const s = await sheet($)
-  if (!s.at || s.of !== (await sessionId($))) return
+  if (tidying) return
+  const due = asked ? 0 : await dueAt($, tokens)
+  if (due === undefined || Date.now() < due) return
+  asked = false
   tidying = { askedAt: Date.now() }
   void $.prompt.submit({
     text: `${TIDY} This conversation has grown to ${Math.round(tokens / 1000)}k tokens and nobody is using it now, so the session-notes plugin will compact it. First bring this session's sheet up to date with ` +
@@ -135,10 +145,13 @@ async function tell($: EngineInterface) {
     const s = await summary($).catch((): Summary => ({})), p = s.post_turn_summary
     seen = busy ? { said: s.task_summary } : { said: p?.status_detail || p?.recent_action, needs: p?.needs_action }
   }
-  await api($, '/status', 'POST', {
-    ...(c && !busy ? { said: undefined } : seen), state: busy ? 'working' : c ? 'stopped' : 'idle', since: turnAt || undefined, until: c && !busy ? c.until : undefined,
-    local: await $.session.id(), ...limits,
-  })
+  const { tokens } = (await $.session.usage()).context
+  const back = (await api($, '/status', 'POST', {
+    ...(c && !busy ? { said: undefined } : seen), state: tidying && (busy || tidying.ready) ? 'compacting' : busy ? 'working' : c ? 'stopped' : 'idle', since: turnAt || undefined, until: c && !busy ? c.until : undefined,
+    local: await $.session.id(), ...limits, compacted, compactsAt: busy ? undefined : await dueAt($, tokens ?? 0),
+  })) as { compact?: boolean; archive?: string[] }
+  if (back.compact) asked = true
+  for (const session_id of back.archive ?? []) await $.mcp.call('claude-code-remote', 'archive_session', { session_id }).catch(() => {})
 }
 // was it the usage limit that ended this turn, and when is it over?
 async function limitHit($: EngineInterface): Promise<number | undefined> {
@@ -244,9 +257,10 @@ export const register: Register = on => {
     const r = await next(e)
     if (e.agentId !== undefined) return r
     busy = true
+    compacted = undefined
     turnAt = Date.now(); lookAt = turnAt + 8_000; seen = {}
     await update($, cut, () => null) // whatever starts it, the session is at work again
-    if (tidying && e.text.includes(TIDY)) tidying.turnId = e.turnId
+    if (e.text.includes(TIDY)) tidying = { askedAt: tidying?.askedAt ?? Date.now(), turnId: e.turnId } // it may have been asked before a restart
     else tidying = undefined // the person is back: not now
     const id = MARK.exec(e.text)?.[1]
     turnNote = id ? { turnId: e.turnId, id } : undefined

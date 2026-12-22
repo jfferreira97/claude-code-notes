@@ -17,8 +17,10 @@ var ccn = (() => {
       const at = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), past = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' days'; };
       if (t.needs && t.state !== 'working') return { mood: 'needs', text: 'Needs you: ' + t.needs };
       if (!s.online) return { mood: 'idle', text: 'Offline' };
+      if (t.state === 'compacting') return { mood: 'work', text: 'Making its conversation shorter' };
       if (t.state === 'working') return { mood: 'work', text: (t.said || 'Working') + (t.since && Date.now() - t.since > 60000 ? ' · ' + past(t.since) : '') };
       if (t.state === 'stopped') return { mood: 'stopped', text: t.until ? `Out of usage, goes on by itself at ${at(t.until)}` : 'Out of usage' };
+      if (t.compacted) return { mood: 'idle', text: `Compacted: ${Math.round(t.compacted.from / 1000)}k → ${s.tokens ? Math.round(s.tokens / 1000) + 'k' : 'short'} · ${past(t.compacted.at)}` };
       return t.said ? { mood: 'idle', text: t.said + (t.since ? ' · ' + past(t.since) : '') } : null;
     },
     forks: false, // can this server open forks?

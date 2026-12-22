@@ -102,11 +102,13 @@ const online = (sid) => Date.now() - (seen.get(sid)?.at || 0) < 20000;
 const withOnline = (g) => ({ ...g, sessions: g.sessions.map((s) => ({ ...s, online: online(s.id), tokens: seen.get(s.id)?.tokens || undefined, status: statusOf(s.id) })) });
 // what each session is doing, as its mod says; a question in a note waits for the person too
 const status = new Map();
+const compactNow = new Set(), toArchive = new Map(); // asked on the page: given to the session's mod with its next word
+
 function statusOf(sid) {
   const s = status.get(sid), q = every().find((n) => n.sent?.to === sid && n.sent.state === 'question');
   if (!s && !q) return undefined;
-  const { state = 'idle', since, said, needs, until } = s || {};
-  return { state, since, said, needs: q ? 'an answer in note #' + q.id : needs, until };
+  const { state = 'idle', since, said, needs, until, compactsAt, compacted } = s || {};
+  return { state, since, said, needs: q ? 'an answer in note #' + q.id : needs, until, compactsAt, compacted };
 }
 
 // ---- the plan: how full its windows are (the newest reading of any session) and who used them
@@ -116,7 +118,7 @@ const LENGTH = { five_hour: 5 * 3600e3, seven_day: 7 * 86400e3 };
 async function statusRoute(req, res, sid) {
   if (req.method !== 'POST') return send(res, 405, { error: 'method' });
   const b = await body(req), line = (t) => clean(t).replace(/\s+/g, ' ').slice(0, 300) || undefined, num = (n) => (Number.isFinite(n) ? n : undefined);
-  status.set(sid, { state: ['working', 'stopped'].includes(b.state) ? b.state : 'idle', since: num(b.since), said: line(b.said), needs: line(b.needs), until: num(b.until) });
+  status.set(sid, { state: ['working', 'stopped', 'compacting'].includes(b.state) ? b.state : 'idle', since: num(b.since), said: line(b.said), needs: line(b.needs), until: num(b.until), compactsAt: num(b.compactsAt), compacted: num(b.compacted?.at) && num(b.compacted.from) ? { at: b.compacted.at, from: b.compacted.from } : undefined });
   const before = JSON.stringify(plan);
   for (const l of Array.isArray(b.limits) ? b.limits : []) {
     if (!LENGTH[l?.kind] || !Number.isFinite(l.percentUsed) || !num(b.limitsAt) || plan.windows[l.kind]?.at >= b.limitsAt) continue;
@@ -124,7 +126,8 @@ async function statusRoute(req, res, sid) {
   }
   if (/^[\w-]{8,64}$/.test(b.local || '')) { const m = member(sid); if (m) plan.known[b.local] = { id: sid, name: m.name }; }
   if (JSON.stringify(plan) !== before) writeJson(USAGE, plan);
-  send(res, 200, { ok: true });
+  send(res, 200, { ok: true, compact: compactNow.delete(sid) || undefined, archive: toArchive.get(sid) });
+  toArchive.delete(sid);
 }
 async function usageRoute(req, res) {
   if (req.method !== 'GET') return send(res, 405, { error: 'method' });
@@ -232,6 +235,7 @@ async function closeFork(sid) {
   eachSentTo(sid, (n) => { n.sent.name = s.name; stopNote('The fork was closed before it finished this.')(n); });
   // what it pinned itself stays with the session it came from
   const own = load(sid); if (own.length) { save(s.fork.of, [...load(s.fork.of), ...own]); save(sid, []); }
+  toArchive.set(s.fork.of, [...(toArchive.get(s.fork.of) || []), sid]); // its conversation leaves claude.ai's list
   dropMember(sid);
 }
 // one that was opening when the server stopped is not known here any more
@@ -342,6 +346,7 @@ createServer(async (req, res) => {
     return send(res, 200, [...load(sid).filter((n) => n.sent?.to === sid), ...incoming(sid)].filter((n) => ['sent', 'received'].includes(n.sent.state) && !held(n)).sort((a, b) => a.sent.at.localeCompare(b.sent.at)));
   }
   if (what === 'status') return statusRoute(req, res, sid);
+  if (what === 'compact' && req.method === 'POST') { if (member(sid)?.fork) return send(res, 400, { error: 'a fork is closed, not compacted' }); if (!online(sid)) return send(res, 409, { error: 'the session is offline' }); compactNow.add(sid); return send(res, 200, { ok: true }); }
   if (what === 'sheet') return sheetRoute(req, res, sid);
   if (what === 'forks') return forkRoute(req, res, sid);
   if (what !== 'notes') return send(res, 404, { error: 'not found' });

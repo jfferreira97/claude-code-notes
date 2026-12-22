@@ -36,11 +36,16 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, DATA }) => {
   const line = (sid) => page.locator(`.dframe-sidebar a[href="/code/${sid}"]`).first(), text = (sid) => line(sid).getAttribute('data-ccn-line');
   ok(await until(async () => /step 3 of 5 · 5 min$/.test(await text(SID))), 'the list says what a session is doing, and for how long: ' + await text(SID));
   ok(await text(A) === 'Needs you: choose which of the two databases to keep' && await line(A).getAttribute('data-ccn-mood') === 'needs', 'and what it needs from the person');
-  ok(/^Out of usage, goes on by itself at /.test(await text(B)), 'and that the usage ran out: ' + await text(B));
-  ok(await text(C) === 'landing page published · 3 h', 'and what it finished');
+  ok(await until(async () => /^Out of usage, goes on by itself at /.test(await text(B))), 'and that the usage ran out: ' + await text(B));
+  ok(await until(async () => await text(C) === 'landing page published · 3 h'), 'and what it finished');
   ok(await text('session_other') === null, 'a session outside the groups is left as it is');
   const box = async (sid) => line(sid).boundingBox(), [a, b, c, o] = [await box(SID), await box(A), await box(B), await box('session_other')];
   ok(a.height === 48 && o.height === 32 && b.y >= a.y + a.height && c.y >= b.y + b.height, `rows make room and do not overlap (${a.height}, ${o.height})`);
+  const li = async (sid) => page.locator(`.dframe-sidebar li:has(a[href="/code/${sid}"])`).first().boundingBox(), high = await li(A);
+  ok(high.height === 48 && Math.abs(high.y - b.y) < 1 && c.y - b.y >= 48, 'the row\'s own background takes the line in, and the next name starts below it');
+  await page.addStyleTag({ content: '#list .df-drag-shiftable{height:33px !important}' }).then((h) => h.evaluate((e) => { e.id = 'tight'; }));
+  ok(await until(async () => await text(A) === null && (await box(A)).height === 32), 'where the page makes no room, nothing is drawn over the names');
+  await page.reload(); await page.evaluate((x) => { sessions = x; render(); }, [{ id: SID, name: 'Shop (master)' }, { id: A, name: 'Backend' }, { id: 'session_other', name: 'Something else' }, { id: B, name: 'Mobile app' }, { id: C, name: 'Website' }]);
   await as(B)('/notes', 'POST', { text: 'pick a colour', to: B, by: 'person' }).then((n) => as(B)(`/notes/${n.id}/state`, 'POST', { state: 'question', text: 'Blue or green?' }));
   ok(await until(async () => /^Needs you: an answer in note #/.test(await text(B))), 'a question in a note needs the person too');
   // pinned: the threads are drawn under the master from the other section
@@ -57,6 +62,16 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, DATA }) => {
   ok(/5 hours[\s\S]*back at[\s\S]*82%[\s\S]*Week[\s\S]*41%/.test(t) && /Shop \(master\)/.test(t) && /mailer program/.test(t), 'and, on a click, both windows and who used them');
   if (shots) await page.screenshot({ path: path.join(shots, 'usage.png') });
   await pop.locator('[data-span=seven_day]').click(); await pop.locator('[data-span=seven_day][aria-pressed=true]').waitFor(); ok(true, 'the week has its own list');
+  // a long conversation: when it will be compacted, doing it now, and what came of it
+  await page.keyboard.press('Escape'); await say(C, { state: 'idle', since: now, said: 'landing page published', compactsAt: now + 12 * 60000 });
+  await as(C)('/sheet', 'PUT', { text: '# The website; now on the landing page' });
+  const sheets = card.locator('.sheets'); await until(async () => { await sheets.click(); if (await pop.count() && /compacts itself at/.test(await pop.innerText())) return true; await page.keyboard.press('Escape'); await page.waitForTimeout(800); return false; });
+  ok(/182k long\. If nobody uses it, it compacts itself at \d/.test(await pop.innerText()), 'the sheet says how long the conversation is and when it is compacted');
+  if (shots) await page.screenshot({ path: path.join(shots, 'compact.png') });
+  await pop.locator('.now').click();
+  let told; await until(async () => (told = await say(C, { state: 'idle', said: 'x' })).compact); ok(told.compact === true && !(await say(C, { state: 'idle' })).compact, '"Compact now" reaches the session, once');
+  await say(C, { state: 'idle', said: 'landing page published', compacted: { at: now - 3 * 60000, from: 298000 } });
+  ok(await until(async () => /^Compacted: 298k → 182k · \d min$/.test(await text(C))), 'and the list says what came of it: ' + await text(C));
   await say(C, limits(97, now - 500, now - 10)); ok((await usage()).windows.find((w) => w.kind === 'five_hour').percent === 0, 'once a window is over it is not shown as full');
   clearInterval(beat);
 });

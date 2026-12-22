@@ -87,7 +87,7 @@
     .menu .ck{flex:none;width:13px;height:13px;border:1px solid var(--ph);border-radius:4px;display:grid;place-items:center;margin:0 -3px}.menu [aria-checked=true] .ck{background:var(--solid);border-color:var(--solid);color:var(--page)}.menu [aria-checked=false] .ck svg{visibility:hidden}
     .box{width:300px;max-height:70vh;padding:12px 14px}.box.wide{width:min(520px,calc(100vw - 16px))}.box h4{margin:0 0 6px;font:inherit;font-weight:500;font-variation-settings:var(--strong)}
     .box p{margin:0 0 8px;color:var(--fg2);font-size:12.5px;line-height:18px}.box .q{color:var(--fg);padding-left:9px;border-left:3px solid #f5cf4e;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
-    .box .bad{color:var(--bad)}.box .sheet{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fg);user-select:text}
+    .box .bad{color:var(--bad)}.box .len+.btns{margin:0 0 10px}.box .sheet{border-top:1px solid var(--line);padding-top:10px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fg);user-select:text}
     .box b{font-weight:500;color:var(--fg)}.box label{position:relative;display:block}.box label svg{position:absolute;right:9px;top:9px;pointer-events:none;color:var(--fg2)}
     .box select{all:unset;box-sizing:border-box;width:100%;margin-bottom:8px;padding:5px 26px 5px 9px;border:1px solid var(--line);border-radius:8px;background:var(--fill)}.box select:focus-visible{outline:2px solid var(--accent)}.box option{background:var(--surface);color:var(--fg)}
     .usage{padding:2px 6px;border-radius:6px;font-size:12px;color:var(--fg2);font-variant-numeric:tabular-nums}.usage:hover,.usage.on{background:var(--hover)}.high:is(.usage),.high b{color:color-mix(in srgb,#d99a2b 78%,var(--fg)) !important}.full:is(.usage),.full b{color:var(--bad) !important}
@@ -262,7 +262,7 @@
   }
   function closeForkBox(btn, s) {
     const left = notes.filter((n) => n.sent?.to === s.id && ['sent', 'received', 'working', 'question'].includes(n.sent.state)).length;
-    const m = box(btn, `<h4>Close ${esc(s.name)}?</h4><p>${left ? `It has ${left} note${left > 1 ? 's' : ''} not finished. ` : ''}Its files stay as they are. The conversation stays in claude.ai's list, offline.</p><p class="bad" hidden></p><div class="btns"><button class="cancel">Cancel</button><button class="do">Close fork</button></div>`);
+    const m = box(btn, `<h4>Close ${esc(s.name)}?</h4><p>${left ? `It has ${left} note${left > 1 ? 's' : ''} not finished. ` : ''}Its files stay as they are. The conversation goes to claude.ai's archive.</p><p class="bad" hidden></p><div class="btns"><button class="cancel">Cancel</button><button class="do">Close fork</button></div>`);
     const go = m.querySelector('.do'), bad = m.querySelector('.bad'); go.focus();
     go.onclick = async () => { go.disabled = true; const r = await call(`/s/${s.id}/forks`, 'DELETE'); if (r.error) { bad.textContent = 'Not closed: ' + r.error; bad.hidden = false; go.disabled = false; return; } closeTos(); await ccn.refreshGroups(); refresh(); };
   }
@@ -278,12 +278,21 @@
     btn.classList.add('on');
     const r = await call(`/s/${sid}/sheet`), s = r.data;
     if (r.error) { box(btn, `<p class="bad">${esc(r.error)}</p>`); return; }
-    if (s.at) { box(btn, `<h4>Sheet${s.name ? ' of ' + esc(s.name) : ''}</h4><p>Written ${ago(s.at)}. Every new conversation of this session starts from it.</p><div class="sheet">${esc(s.text.trim())}</div>`, true); return; }
+    if (s.at) { box(btn, `<h4>Sheet${s.name ? ' of ' + esc(s.name) : ''}</h4><p>Written ${ago(s.at)}. Every new conversation of this session starts from it.</p>${lengthOf(ccn.groupOf(sid)?.sessions.find((x) => x.id === sid))}<div class="sheet">${esc(s.text.trim())}</div>`, true);
+      const now = tos.querySelector('.now'); if (now) now.onclick = () => { closeTos(); tell(`/s/${sid}/compact`, 'POST'); }; return; }
     const m = box(btn, '<h4>No sheet yet</h4><p>The sheet is this session’s memory on one page: what you want, what is decided, where the work stands. New conversations and forks start from it.</p><div class="btns"><button class="cancel">Cancel</button><button class="do">Ask Claude to write it</button></div>');
     m.querySelector('.do').onclick = () => { closeTos(); tell(`/s/${sid}/notes`, 'POST', { text: 'Write the sheet of this session, with the sheet tool.', by: 'person', to: s.of }); };
   }
   // ---- the plan: how full it is, and who used it
   const DAY = 86400000, back = (ms) => (!ms ? '' : ms - Date.now() < DAY * 0.9 ? 'back at ' + new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'back ' + new Date(ms).toLocaleDateString([], { weekday: 'long' }) + ', ' + new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  // what happens to a long conversation, said in full, with the button to do it now
+  function lengthOf(s) {
+    if (!s?.tokens || s.fork) return '';
+    const k = Math.round(s.tokens / 1000), c = s.status?.compacted, at = s.status?.compactsAt;
+    return `<p class="len">${s.status?.state === 'compacting' ? 'It is being compacted now.' : at ? `The conversation is ${k}k long. If nobody uses it, it compacts itself at ${clock(at)}: the sheet is brought up to date, and the conversation goes on from a summary and the sheet.`
+      : c ? `Compacted ${ago(new Date(c.at).toISOString())}: from ${Math.round(c.from / 1000)}k to ${k}k.` : `The conversation is ${k}k long.${k >= 150 ? ' It compacts itself 20 minutes after its next work.' : ' It compacts itself when it passes 150k and nobody is using it.'}`}</p>${k >= 60 && s.status?.state !== 'compacting' ? '<div class="btns"><button class="do now">Compact now</button></div>' : ''}`;
+  }
   const NAMES = { five_hour: '5 hours', seven_day: 'Week' };
   let span = 'five_hour';
   const level = (p) => (p >= 95 ? ' full' : p >= 80 ? ' high' : '');
@@ -294,7 +303,7 @@
     btn.classList.add('on'); await ccn.refreshUsage();
     const u = ccn.usage; if (!u) { box(btn, '<p>The notes server does not know the usage yet.</p>'); return; }
     if (!u.used[span]) span = Object.keys(u.used)[0] || 'five_hour';
-    const g = ccn.groupOf(sid), row = (r) => { const s = g?.sessions.find((x) => x.id === r.id); return `<div class="ur"><span class="n">${esc(r.name)}${r.program ? ' <em>program</em>' : ''}</span><span class="r">${s?.tokens ? `<span title="How long its conversation is: all of it is sent again with every step">${Math.round(s.tokens / 1000)}k long</span>` : ''}<b>${r.share < 10 ? r.share : Math.round(r.share)}%</b></span><i style="width:${r.share}%"></i></div>`; };
+    const g = ccn.groupOf(sid), row = (r) => { const s = g?.sessions.find((x) => x.id === r.id); return `<div class="ur"><span class="n">${esc(r.name)}${r.program ? ' <em>program</em>' : ''}</span><span class="r">${s?.tokens ? `<span title="How long its conversation is: all of it is sent again with every step">${Math.round(s.tokens / 1000)}k long${s.status?.compactsAt ? ', compacts at ' + clock(s.status.compactsAt) : ''}</span>` : ''}<b>${r.share < 10 ? r.share : Math.round(r.share)}%</b></span><i style="width:${r.share}%"></i></div>`; };
     const m = box(btn, `<h4>Usage</h4>${u.windows.map((w) => `<div class="uw${level(w.percent)}"><span>${NAMES[w.kind]}</span><span class="r">${back(w.resetsAt)}</span><b>${Math.round(w.percent)}%</b><i><i style="width:${Math.min(100, w.percent)}%"></i></i></div>`).join('') || '<p>No reading yet: it comes with the next answer of a session.</p>'}
       <div class="ut"><span>Who used it</span>${Object.keys(u.used).map((k) => `<button data-span="${k}" aria-pressed="${k === span}">${NAMES[k]}</button>`).join('')}</div>${(u.used[span] || []).map(row).join('') || `<p>${u.reading ? 'Still reading…' : 'Nobody yet.'}</p>`}<p class="un">Shares of what Claude Code used on this machine, estimated from list prices.</p>`);
     m.querySelectorAll('[data-span]').forEach((b) => { b.onclick = () => { span = b.dataset.span; closeTos(); usageBox(btn); }; });

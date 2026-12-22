@@ -45,9 +45,9 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 
 **When the usage runs out in the middle of something,** the session says so, and goes on by itself when it is back.
 
-**The sheet.** The page button in the notes' heading shows it. The session writes it with its `sheet` tool, up to 8,000 characters; earlier versions are kept in `data/`. The first line, what the session looks after and is on now, is all the other sessions see of it. A session that has a sheet, a long conversation (150,000 tokens) and nothing to do for 20 minutes brings the sheet up to date and compacts itself; one without a sheet is left alone.
+**The sheet.** The page button in the notes' heading shows it. The session writes it with its `sheet` tool, up to 8,000 characters; earlier versions are kept in `data/`. The first line, what the session looks after and is on now, is all the other sessions see of it. A session that has a sheet, a long conversation (150,000 tokens) and nothing to do for 20 minutes brings the sheet up to date and compacts itself: it goes on from a summary and the sheet. The page button says when that will be, has *Compact now* for doing it at once, and the list says what came of it. One without a sheet is left alone until you press the button.
 
-**Forks.** The branch button opens one, after showing you what it will open and what it starts from. A long note offers it too. Only you open forks, never a session. A fork gets notes like any other session, adds what it learned to the sheet it came from, and closes when you close its last finished note. It works on the same files as the session, not on a copy. Two at a time (`NOTES_FORKS_MAX`).
+**Forks.** The branch button opens one, after showing you what it will open and what it starts from. A long note offers it too. Only you open forks, never a session. A fork gets notes like any other session, adds what it learned to the sheet it came from, and closes when you close its last finished note; its conversation then goes to claude.ai's archive. It works on the same files as the session, not on a copy. Two at a time (`NOTES_FORKS_MAX`).
 
 A note you only pin starts nothing: Claude sees it in its context the next time you talk.
 Notes written in, or sent to, another session stay out of a session's context; Claude can still list them.

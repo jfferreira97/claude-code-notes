@@ -36,7 +36,6 @@
       border:solid currentColor;border-width:0 0 1px 1px;border-bottom-left-radius:6px;opacity:.28}
     [data-ccn-role=thread]:not([data-ccn-last])::after{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:14px;bottom:1px;width:1px;background:currentColor;opacity:.28}
     /* what the session is doing, under its name: drawn from an attribute, inside the row's own link, so it opens the session too */
-    [data-ccn-tall]{height:auto !important}
     a[data-ccn-line]{position:relative}
     a[data-ccn-line]::after{content:attr(data-ccn-line);position:absolute;left:28px;right:10px;bottom:5px;font-size:11px;line-height:14px;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.55;pointer-events:none}
     [data-ccn-role=thread] a[data-ccn-line]::after{left:34px}[data-ccn-role=thread][data-ccn-fork] a[data-ccn-line]::after{left:46px}
@@ -93,22 +92,31 @@
   const TAGS = ['data-ccn-role', 'data-ccn-fork', 'data-ccn-last', 'data-ccn-hidden', 'data-ccn-pick', 'data-ccn-order', 'data-ccn-anchor', 'data-ccn-at', 'data-ccn-box', 'data-ccn-through', 'data-ccn-line', 'data-ccn-mood', 'data-ccn-tall'];
 
   // ---- the line under the name of each session of a group
-  let plain = null; // the page's own height and padding of a row's link, measured on one that has no line
+  // Everything from the row down to its link is made taller by the same amount: the page gives some of them a height of their own.
+  // Their own heights are measured while they have no line; nothing is drawn where the page does not make the room (fits).
+  const own = new WeakMap();
+  const chain = (r) => { const out = [r.a]; for (let el = r.a.parentElement; el; el = el.parentElement) { out.push(el); if (el === r.row) break; } return out; };
+  let plain = null; // the page's own padding under a name
+  let cramped = 0; // how often in a row the page did not make the room
   let lineCss = '';
   function lines(g, shown, all, open, tag) {
     if (picking) return;
-    const measure = plain ? null : [...all.values()].find((r) => !r.a.hasAttribute('data-ccn-line') && r.a.offsetHeight);
-    if (measure) { const c = getComputedStyle(measure.a); plain = { h: measure.a.offsetHeight, pb: parseFloat(c.paddingBottom) || 0 }; }
-    if (!plain) return;
-    lineCss = `a[data-ccn-line]{box-sizing:border-box !important;height:${plain.h + TALL}px !important;padding-bottom:${plain.pb + TALL}px !important}`;
+    const heights = new Set();
     for (const r of shown) {
       let l = ccn.line(g.sessions.find((s) => s.id === r.sid) || {});
       // a folded group still says that one of its threads waits for the person
       if (!open && r.sid === g.master && l?.mood !== 'needs') { const s = g.sessions.find((x) => !shown.some((y) => y.sid === x.id) && ccn.line(x)?.mood === 'needs'); if (s) l = { mood: 'needs', text: s.name + ' needs you: ' + s.status.needs }; }
-      if (!l) continue;
-      tag(r.a, 'data-ccn-line', l.text); tag(r.a, 'data-ccn-mood', l.mood); tag(r.row, 'data-ccn-tall', '');
+      if (!l || cramped > 3) continue;
+      const els = chain(r);
+      for (const el of els) if (!el.hasAttribute('data-ccn-tall') && el.offsetHeight) own.set(el, el.offsetHeight);
+      if (!els.every((el) => own.has(el))) continue; // not on the screen
+      plain ??= parseFloat(getComputedStyle(r.a).paddingBottom) || 0;
+      for (const el of els) { const h = own.get(el) + TALL; tag(el, 'data-ccn-tall', h); heights.add(h); }
+      tag(r.a, 'data-ccn-line', l.text); tag(r.a, 'data-ccn-mood', l.mood);
       if (r.a.title !== l.text) r.a.title = l.text;
     }
+    for (const h of heights) lineCss += `[data-ccn-tall="${h}"]{box-sizing:border-box !important;height:${h}px !important;max-height:none !important}`;
+    if (heights.size) lineCss += `a[data-ccn-line]{padding-bottom:${plain + TALL}px !important}`;
   }
 
   // ---- drawing: from the groups and the rows on the page to attributes. Running it again changes nothing.
@@ -116,7 +124,7 @@
     if (!look.isConnected) document.head.append(look, order);
     const all = rows(), here = ccn.current(), want = new Map();
     const tag = (el, k, v) => { if (!want.has(el)) want.set(el, {}); want.get(el)[k] = v; };
-    let n = 0, far = '';
+    let n = 0, far = ''; lineCss = '';
     for (const g of ccn.groups) {
       const top = all.get(g.master);
       let under = top ? ccn.ordered(g).slice(1).map((s) => all.get(s.id)).filter(Boolean) : [];
@@ -150,6 +158,10 @@
     for (const b of document.querySelectorAll('.ccn-fold')) if (b.parentElement?.getAttribute('data-ccn-role') !== 'master') b.remove();
     const css = '[data-ccn-order=head]{order:-10000}' + Array.from({ length: n }, (_, i) => `[data-ccn-order="${i}"]{order:${i - 9000}}`).join('') + lineCss + far;
     if (order.textContent !== css) order.textContent = css;
+    // did it fit? The next row may not start before the line ends
+    const told = [...all.values()].filter((r) => r.a.hasAttribute('data-ccn-line') && r.a.offsetHeight);
+    if (told.length) cramped = told.every((r) => r.row.offsetHeight >= own.get(r.row) + TALL - 1 && r.a.getBoundingClientRect().bottom <= r.row.getBoundingClientRect().bottom + 2) ? 0 : cramped + 1;
+    if (told.length && cramped) setTimeout(apply, 400); // the page may still be drawing: look again before giving up
     heading(all);
     names(all);
     bar();
@@ -163,7 +175,7 @@
     if (box.hasAttribute('data-ccn-box') || getComputedStyle(box).position === 'static') tag(box, 'data-ccn-box', '');
     const id = CSS.escape(g.id), gap = parseFloat(getComputedStyle(top.list).rowGap) || 0;
     // a row with a line is taller; the heights are worked out, because the lines of this drawing are not on the page yet
-    const low = top.row.offsetHeight - (top.row.hasAttribute('data-ccn-tall') ? TALL : 0), high = (r) => low + (!picking && plain && ccn.line(g.sessions.find((s) => s.id === r.sid) || {}) ? TALL : 0) + gap;
+    const low = top.row.offsetHeight - (top.row.hasAttribute('data-ccn-tall') ? TALL : 0), high = (r) => low + (!picking && cramped <= 3 && ccn.line(g.sessions.find((s) => s.id === r.sid) || {}) ? TALL : 0) + gap;
     const from = []; let room = 0; for (const r of shown) { from.push(room); room += high(r); }
     tag(top.row, 'data-ccn-anchor', g.id);
     let css = `[data-ccn-anchor="${id}"]{anchor-name:--ccn-${id};margin-bottom:${room}px !important}`;
@@ -394,6 +406,7 @@
     }
     return sure;
   }, { near: sidebar });
+  ccn.expect('lines', 'what each session is doing, under its name', () => (!wide() || !ccn.groups.some((g) => g.sessions.some((s) => ccn.line(s))) ? null : cramped === 0), { need: 5, near: () => document.querySelector(`${page.sidebar} [data-ccn-role=master]`) });
   ccn.expect('group-button', 'the button to group sessions', () => (!wide() || ![...rows().values()].some((r) => r.row.offsetHeight && !r.list.matches(page.pinned)) ? null : !!document.querySelector('.ccn-group')?.offsetWidth), { near: sidebar });
   ccn.expect('symbols', 'what the symbols of the sessions mean', () => {
     const with_ = wide() ? [...rows().values()].filter((r) => r.row.offsetHeight && r.row.querySelector(`${page.symbol} :is(svg,[role=img],[data-cds=Icon])`)) : [];
