@@ -16,7 +16,7 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 
 ## Using it
 
-**Where the notes are.** At the bottom of the panel on the right (the side panel or the activity panel, whichever is open), in the session list, or floating anywhere on the page: drag them by their heading and drop them where you want them, or use the button at their top right. They use the page's own fonts and colours, light or dark. The activity panel can be dragged wider by its edge, like the side panel (double click: its own width again).
+**Where the notes are.** At the bottom of the panel on the right (the side panel or the activity panel, whichever is open), in the session list, or floating anywhere on the page: drag them by their heading and drop them where you want them (minimized too: a panel opens them in its place), or use the button at their top right. They use the page's own fonts and colours, light or dark. The activity panel can be dragged wider by its edge, like the side panel (double click: its own width again).
 
 **Group sessions.** Click the tree button beside the list's heading. Click the sessions that go together; the first is the master, and "Make master" on another moves it. Then *Group*. The arrow on the master folds its threads. The same button edits a group or undoes it.
 
@@ -46,6 +46,8 @@ you ──▶ extension ──HTTP──▶ server ◀──HTTP── mod ◀�
 Notes are kept per claude.ai session id (`session_…`), as plain JSON in `data/`. A note is one record, shown on the pages of the whole group.
 
 **The session list stays claude.ai's.** Nothing in it is moved or rewritten: rows get an attribute, a stylesheet draws the tree, and two small buttons are added. If the page changes and the rows are not recognised, the list looks as it always did.
+
+**When claude.ai changes its page,** something here will stop working one day. Everything the extension looks for in the page is listed in one file, `extension/page.js`. While you use it, the extension checks that each part still works, and if one has not for about a minute, a line in the notes says which. The server keeps what was found there (`GET /page`: tags and names of attributes, no text), to mend it from. A closed panel or a folded section does not count.
 
 **A sent note makes a session work**, so the server only listens on this machine and refuses requests that come from web pages. For more, set `NOTES_TOKEN` on the server and in the extension's options; the mod does not send one yet, so use it only with notes you do not need sessions to read. If you reach the server by a host name that is not `localhost`, an IP or `*.ts.net`, list it in `NOTES_HOSTS`.
 

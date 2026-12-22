@@ -7,7 +7,7 @@
   const POLL_MS = 4000;
   let sid = null, notes = [], open = true, err = '', editing = null, timer = null, loaded = false;
 
-  const { call, esc } = ccn;
+  const { call, esc, page } = ccn;
 
   // ---- the look: the page's own design tokens (copied from it, so light, dark and a changed theme follow), with plain fallbacks
   const TOKENS = { fg: ['text-primary', 'CanvasText'], fg2: ['text-secondary', 'color-mix(in srgb,CanvasText 60%,transparent)'], ph: ['text-placeholder', 'color-mix(in srgb,CanvasText 45%,transparent)'],
@@ -27,6 +27,8 @@
     /* the page's own greys, a step up from what is behind; the yellow is only the spine of each note, which turns the colour of its state once a session has it */
     .card{--y:#f5cf4e;display:flex;flex-direction:column;position:relative}
     .card.float{position:fixed;z-index:2147483000;width:300px;min-width:220px;min-height:90px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;transition:opacity .12s}.card.float.over{opacity:.55}
+    .off{display:flex;align-items:flex-start;gap:6px;margin:0 6px 6px;padding:6px 4px 6px 10px;border-radius:8px;background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--fg2);font-size:12px;line-height:17px}.off span{flex:1}
+    .pill.over{opacity:.55}.dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--warn)}.fold .dot{margin-left:3px}
     .card.dock{background:color-mix(in srgb,var(--fg) 3%,transparent);border:1px solid var(--line);border-radius:12px;padding-bottom:2px}
     .head{display:flex;align-items:center;gap:2px;height:36px;flex:none;padding:0 6px 0 12px;user-select:none}
     .head{cursor:grab}.dock .head{padding-left:10px}
@@ -89,7 +91,7 @@
   // what is done in the notes is not the page's business (its shortcuts, its drag and drop, its focus rules)
   for (const t of ['pointerdown', 'mousedown', 'click', 'dblclick', 'keydown', 'keyup', 'keypress', 'paste']) for (const h of [host, popHost]) h.addEventListener(t, (e) => e.stopPropagation());
   function theme() {
-    const c = getComputedStyle(document.querySelector('.cds-root') || document.body), axes = getComputedStyle(document.body).fontVariationSettings || 'normal';
+    const c = getComputedStyle(document.querySelector(page.tokens) || document.body), axes = getComputedStyle(document.body).fontVariationSettings || 'normal';
     for (const h of [host, popHost]) {
       for (const [k, [name, none]] of Object.entries(TOKENS)) { const v = c.getPropertyValue('--cds-' + name).trim() || none; if (h.style.getPropertyValue('--' + k) !== v) h.style.setProperty('--' + k, v); }
       h.style.setProperty('--axes', axes); h.style.setProperty('--strong', /"wght" \d+/.test(axes) ? axes.replace(/"wght" \d+/, '"wght" 480') : axes);
@@ -102,8 +104,8 @@
   // the panel's own box is a flex column: the notes are one more item in it, so the page makes the room by itself
   const seat = (mode) => {
     const fits = (el) => el && el.offsetWidth > 120 && el.getBoundingClientRect().right > 60;
-    if (mode === 'left') { const foot = document.querySelector('.dframe-sidebar .df-bottom-tray'); return fits(foot?.parentElement) ? { parent: foot.parentElement, before: foot } : null; }
-    const parent = mode === 'right' && ['[data-perf-region=side_pane]', '[data-epitaxy-rail-column] aside'].map((q) => [...document.querySelectorAll(q)].find(fits)).find(Boolean);
+    if (mode === 'left') { const foot = document.querySelector(page.sidebarFoot); return fits(foot?.parentElement) ? { parent: foot.parentElement, before: foot } : null; }
+    const parent = mode === 'right' && [page.sidePanel, page.activityBody].map((q) => [...document.querySelectorAll(q)].find(fits)).find(Boolean);
     return parent ? { parent, before: null } : null;
   };
   // puts the notes where they belong now, and says whether that changed. A closed panel leaves the small pill on the page.
@@ -212,10 +214,14 @@
     if (!sid) { host.remove(); closeTos(); shape = ''; return; }
     const { is, changed } = mount(); theme();
     const settle = () => { typing = busy = false; editing = null; draftSel = null; lastHtml = ''; };
+    // small or folded, the notes have no room for the line: a dot says there is something to read
+    const off = ccn.broken(), warn = off.length ? '<i class="dot" title="claude.ai changed its page: open the notes to see what may not work"></i>' : '';
     if (is === 'pill' || (is === 'float' && !open && !peek)) {
+      if (busy && wrap.querySelector('.pill')) return; // it is being dragged
       settle();
-      wrap.innerHTML = `<button class="pill" title="Notes of this session">${PIN}${shown().length}</button>`;
+      wrap.innerHTML = `<button class="pill" title="Notes of this session: click to open, drag to move or to a side panel">${PIN}${shown().length}${warn}</button>`;
       const p = wrap.firstChild; place(p); p.onclick = () => { if (mode === 'float') { open = true; chrome.storage.local.set({ open }); } else peek = true; draw(); };
+      drag(p);
       return;
     }
     if (!changed && (editing || busy || typing)) return; // never redraw under the person's typing, dragging or resizing
@@ -225,8 +231,8 @@
       ? '<div class="ask">Close? <button class="yes">Yes</button><button class="no">No</button></div>'
       : `<div class="acts"><button class="ib go" title="${n.sent ? 'Send again, or to another session' : 'Send to a session'}" aria-label="Send this note to a session">${PLANE}</button><button class="ib x" title="Close this note" aria-label="Close this note">${CROSS}</button></div>`}</li>`;
     const count = shown().length, title = `Notes${count ? ` <b>${count}</b>` : ''}`;
-    const html = `<div class="card ${dock ? 'dock' : 'float'}${shut ? ' shut' : ''}"><div class="head" title="Drag to a side panel, or anywhere">${dock ? `<button class="t fold" title="${shut ? 'Show the notes' : 'Fold the notes'}" aria-expanded="${!shut}">${title}${DOWN}</button>` : `<span class="t">${title}</span>`}<button class="ib where" title="Where the notes are" aria-label="Where the notes are">${{ left: LEFT, right: RIGHT, float: FLOAT }[mode]}</button>${dock ? '' : `<button class="ib min" title="Minimize" aria-label="Minimize">${MINUS}</button>`}</div>
-      ${shut ? '' : `${err ? `<div class="err">${esc(err)}</div>` : ''}
+    const html = `<div class="card ${dock ? 'dock' : 'float'}${shut ? ' shut' : ''}"><div class="head" title="Drag to a side panel, or anywhere">${dock ? `<button class="t fold" title="${shut ? 'Show the notes' : 'Fold the notes'}" aria-expanded="${!shut}">${title}${DOWN}${shut ? warn : ''}</button>` : `<span class="t">${title}</span>`}<button class="ib where" title="Where the notes are" aria-label="Where the notes are">${{ left: LEFT, right: RIGHT, float: FLOAT }[mode]}</button>${dock ? '' : `<button class="ib min" title="Minimize" aria-label="Minimize">${MINUS}</button>`}</div>
+      ${shut ? '' : `${off.length ? `<div class="off"><span>claude.ai changed its page. These may not work: ${esc(off.join(', '))}.</span><button class="ib hush" title="Hide this" aria-label="Hide this">${CROSS}</button></div>` : ''}${err ? `<div class="err">${esc(err)}</div>` : ''}
       ${count ? `<ul>${shown().map(noteHtml).join('')}</ul>` : (err ? '' : `<div class="empty">${loaded ? 'No notes yet.' : 'Loading…'}</div>`)}
       ${[...closing.values()].map((c) => `<div class="undo" data-id="${c.note.id}"><span>Closed: ${esc(c.note.text.slice(0, 60))}</span><button>Undo</button></div>`).join('')}
       <div class="add"><div class="grip" title="Drag to make room"></div><div class="field"><textarea rows="1" placeholder="Add a note" title="Enter saves, Shift+Enter makes a new line" maxlength="${MAX}"></textarea>
@@ -240,6 +246,7 @@
     const list = card.querySelector('ul'); if (list) list.scrollTop = keepScroll;
     const min = card.querySelector('.min'); if (min) min.onclick = () => { settle(); if (mode === 'float') { open = false; chrome.storage.local.set({ open }); } peek = false; draw(); };
     const fold = card.querySelector('.fold'); if (fold) fold.onclick = () => { settle(); open = !open; chrome.storage.local.set({ open }); draw(); };
+    const hush = card.querySelector('.hush'); if (hush) hush.onclick = () => ccn.hush();
     const where = card.querySelector('.where'); where.onclick = () => placeMenu(where);
     drag(card.querySelector('.head'));
     card.querySelectorAll('.rz').forEach((h) => (dock ? dockSize(card, h) : resize(card, h, h.dataset.d)));
@@ -365,22 +372,25 @@
   const inside = (m, r) => m.clientX >= r.left && m.clientX <= r.left + r.width && m.clientY >= r.top && m.clientY <= r.top + r.height;
 
   // Drag the heading: out of a panel the notes float, over a panel its place lights up, and dropped there they are part of it.
+  // Minimized they are dragged the same way: a panel opens them in its place, and anywhere else they stay small.
   // Escape puts them back. A drag that starts over a panel takes it only at that place, so floating notes can be moved about above it.
   function drag(handle) {
     handle.onmousedown = (e) => {
-      if (e.button || (e.target.closest('button') && !e.target.closest('.fold'))) return;
+      if (e.button || (e.target.closest('button') && !e.target.closest('.fold,.pill'))) return;
       const from = { x: e.clientX, y: e.clientY }, wait = (m) => { if (!(m.buttons & 1)) return stop(); if (Math.hypot(m.clientX - from.x, m.clientY - from.y) > 5) { stop(); lift(m, { clientX: from.x, clientY: from.y }); } };
       const stop = () => { removeEventListener('mousemove', wait, true); removeEventListener('mouseup', stop, true); };
       addEventListener('mousemove', wait, true); addEventListener('mouseup', stop, true);
     };
     const lift = (e, down) => {
-      const before = { mode, pos, open }, r = wrap.querySelector('.card').getBoundingClientRect(), W = document.documentElement.clientWidth;
+      const it = () => wrap.querySelector('.card,.pill'), small = it().matches('.pill');
+      const before = { mode, pos, open }, r = it().getBoundingClientRect(), W = document.documentElement.clientWidth;
       const redraw = () => { typing = busy = false; editing = null; draftSel = null; lastHtml = ''; draw(); };
       closeTos();
       if (host.classList.contains('dock')) {
         const w = pos.w || 300, grip = Math.min(Math.max(e.clientX - r.left, 24), w - 80);
         mode = 'float'; open = true; pos = { ...pos, right: W - (e.clientX - grip + w), top: e.clientY - 18 }; down = e; redraw();
       }
+      if (small) pos = { ...pos, right: W - r.right, top: r.top };
       const start = { ...pos }, home = new Set(slots().filter((s) => inside(e, s.r)).map((s) => s.side)); let over = null;
       const aim = (m) => {
         const all = slots(); over = null;
@@ -396,13 +406,14 @@
         }
       };
       const move = (m) => {
-        pos = { ...start, right: Math.min(Math.max(0, start.right - (m.clientX - down.clientX)), W - (wrap.querySelector('.card')?.offsetWidth || 300)), top: Math.min(Math.max(0, start.top + (m.clientY - down.clientY)), innerHeight - 40) };
-        show(m); const card = wrap.querySelector('.card'); if (card) { place(card); card.classList.toggle('over', !!over); }
+        pos = { ...start, right: Math.min(Math.max(0, start.right - (m.clientX - down.clientX)), W - (it()?.offsetWidth || 300)), top: Math.min(Math.max(0, start.top + (m.clientY - down.clientY)), innerHeight - 40) };
+        show(m); const card = it(); if (card) { place(card); card.classList.toggle('over', !!over); }
       };
       track('grabbing', move, (kept, m) => {
         if (m) aim(m); // a panel may have closed under a mouse that did not move
         if (!kept) ({ mode, pos, open } = before);
-        else { open = true; peek = false; if (over) { mode = over; pos = before.pos; } else mode = 'float'; }
+        else if (over) { open = true; peek = false; mode = over; pos = before.pos; }
+        else if (!small) { open = true; peek = false; mode = 'float'; }
         chrome.storage.local.set({ mode, pos, open }); redraw();
         if (!kept || over) wrap.querySelector('.card')?.classList.add('pop');
       });
@@ -424,19 +435,19 @@
   // dragged wider. This gives it the same line to drag. The page sizes the panel and the room beside the chat from one variable of
   // its own, so that is all that is set here; one width for every session. Double click: the page's width again.
   let railW = 0;
-  const RAIL = '[data-epitaxy-rail-column]', railLook = document.createElement('style'), edge = document.createElement('div');
+  const railLook = document.createElement('style'), edge = document.createElement('div');
   edge.className = 'ccn-edge'; edge.tabIndex = 0;
   for (const [k, v] of Object.entries({ role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize activity panel' })) edge.setAttribute(k, v);
   const widest = () => Math.max(320, Math.round(innerWidth * 0.55));
   const railSize = (w) => { railW = w && Math.round(Math.min(Math.max(240, w), widest())); rail(); };
   function rail() {
-    const at = [...document.querySelectorAll(RAIL)].find((el) => el.offsetWidth > 120);
+    const at = [...document.querySelectorAll(page.activity)].find((el) => el.offsetWidth > 120);
     if (!at) return;
     if (edge.parentElement !== at) at.append(edge);
     const css = `.ccn-edge{position:absolute;z-index:3;left:-3px;top:0;bottom:0;width:9px;cursor:col-resize;touch-action:none;outline:none}
       .ccn-edge::after{content:"";position:absolute;left:2px;top:0;bottom:0;width:1px;background:var(--cds-fill-accent,#2c84db);opacity:0;transition:opacity .12s}
       .ccn-edge:hover::after,.ccn-edge[data-dragging]::after,.ccn-edge:focus-visible::after{opacity:1}.ccn-edge:focus-visible::after{width:3px}`
-      + (railW ? `[class*="--session-rail-w:"]:has([data-session-rail-flat=docked]){--session-rail-w:min(${railW}px,max(320px,55vw)) !important}` : '');
+      + (railW ? `${page.activityWidth}:has(${page.activityDocked}){${page.activityWidthVar}:min(${railW}px,max(320px,55vw)) !important}` : '');
     if (railLook.textContent !== css) railLook.textContent = css;
     if (!railLook.isConnected) document.head.append(railLook);
     const now = String(at.offsetWidth); if (edge.getAttribute('aria-valuenow') !== now) { edge.setAttribute('aria-valuenow', now); edge.setAttribute('aria-valuemin', 240); edge.setAttribute('aria-valuemax', widest()); }
@@ -496,6 +507,20 @@
     if (sid) { refresh(); timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS); } else draw();
   }
   ccn.onGroups(() => draw());
+  ccn.onBroken(() => draw());
+  // ---- how to tell that the notes still find their places (see page.js)
+  const sideList = () => { const s = document.querySelector(page.sidebar); return s && s.offsetWidth > 200 ? s : null; };
+  ccn.expect('left', 'the notes in the session list', () => (sideList() ? !!seat('left') : null), { near: sideList });
+  ccn.expect('right', 'the notes in the panel on the right', () => {
+    if (seat('right')) return true;
+    const t = document.querySelector(page.transcript)?.getBoundingClientRect(); // the chat stops well before the edge: a panel is open there
+    return t?.width && t.right < document.documentElement.clientWidth - 200 ? false : null;
+  }, { near: () => document.querySelector(page.transcript)?.closest('main,body') });
+  ccn.expect('activity-width', 'dragging the activity panel wider', () => {
+    const at = [...document.querySelectorAll(page.activity)].find((el) => el.offsetWidth > 120 && el.matches(page.activityDocked)); if (!at || busy) return null;
+    return !!at.closest(page.activityWidth) && edge.isConnected && (!railW || Math.abs(at.offsetWidth - Math.min(railW, widest())) < 4);
+  }, { near: () => document.querySelector(page.activity)?.parentElement });
+  ccn.expect('colours', 'the colours of the notes', () => { const c = document.querySelector(page.tokens); return !!c && !!getComputedStyle(c).getPropertyValue('--cds-text-primary').trim(); });
   follow(); setInterval(follow, 1000);
   // the page builds, closes and rebuilds its panels: the notes go back to their place in it, and take its colours when its theme changes
   setInterval(() => { if (!sid || document.hidden) return; theme(); if (!busy) rail(); const before = shape, parent = host.parentElement; if (mount().changed || host.parentElement !== parent || before !== shape) { lastHtml = ''; draw(); } }, 300);

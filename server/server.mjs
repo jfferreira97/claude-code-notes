@@ -18,6 +18,9 @@
 // GET    /groups                                   -> [{ id, master, sessions: [{ id, name, online }] }]
 // PUT    /groups/:id              { master, sessions: [{ id, name }] }   (id "new" makes one) -> group
 // DELETE /groups/:id                               -> { ok }
+// GET    /page                                     -> { part: { ok, bad } }   when each part of the extension was last seen working on
+//                                                     claude.ai's page, and since when it is not, with the shape of the page there
+// POST   /page                    { version, ok, bad } -> { ok }   the extension's own check (extension/page.js)
 // PATCH  /sessions/:sid           { name }         -> { ok }   a session was renamed on claude.ai
 import { createServer } from 'node:http';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, existsSync, renameSync } from 'node:fs';
@@ -84,7 +87,7 @@ const allowed = (req) => {
 };
 
 const send = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
-const body = (req) => new Promise((ok) => { let s = ''; req.on('data', (c) => { s += c; if (s.length > 40000) req.destroy(); }); req.on('end', () => { try { ok(JSON.parse(s || '{}') || {}); } catch { ok({}); } }); });
+const body = (req) => new Promise((ok) => { let s = ''; req.on('data', (c) => { s += c; if (s.length > 100000) req.destroy(); }); req.on('end', () => { try { ok(JSON.parse(s || '{}') || {}); } catch { ok({}); } }); });
 // line breaks are kept (a note can be a paragraph or a list), up to 4000 characters
 const clean = (t) => String(t ?? '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000);
 const who = (by) => (by === 'claude' ? 'claude' : 'person');
@@ -108,6 +111,22 @@ async function groupRoutes(req, res, id) {
   }
   if (req.method === 'DELETE' && id) { groups = groups.filter((g) => g.id !== id); saveGroups(); return send(res, 200, { ok: true }); }
   send(res, 405, { error: 'method' });
+}
+
+// ---- does the extension still understand claude.ai's page? It looks for itself, and what it finds is kept here
+const PAGE = join(DATA, 'page.index.json');
+async function pageRoute(req, res) {
+  const parts = readJson(PAGE, {});
+  if (req.method === 'GET') return send(res, 200, parts);
+  if (req.method !== 'POST') return send(res, 405, { error: 'method' });
+  const b = await body(req), at = now(), key = (k) => /^[a-z-]{1,40}$/.test(k || '');
+  for (const k of (Array.isArray(b.ok) ? b.ok : []).filter(key)) parts[k] = { ok: at };
+  for (const p of (Array.isArray(b.bad) ? b.bad : []).filter((p) => key(p?.key))) {
+    const old = parts[p.key];
+    parts[p.key] = { ok: old?.ok, bad: { since: old?.bad?.since || at, last: at, version: clean(b.version).slice(0, 20), what: clean(p.what).slice(0, 200), shape: String(p.shape || '').slice(0, 6000) } };
+  }
+  writeJson(PAGE, parts);
+  send(res, 200, { ok: true });
 }
 
 async function noteAction(req, res, owner, i, action) {
@@ -139,6 +158,7 @@ createServer(async (req, res) => {
   if (!process.env.NOTES_QUIET && req.method !== 'GET') console.log(now(), req.method, url.pathname);
   if (url.pathname === '/health') return send(res, 200, { ok: true });
   if (s === 'groups') return groupRoutes(req, res, sid);
+  if (s === 'page') return pageRoute(req, res);
   if (s === 'sessions' && req.method === 'PATCH') {
     const name = clean((await body(req)).name).slice(0, 200);
     const mine = groups.flatMap((g) => g.sessions).filter((x) => x.id === sid);

@@ -26,7 +26,7 @@ ul{list-style:none;margin:0;padding:0}.sb-row{position:relative}.cds-btn-back{di
 .end{position:absolute;right:4px;top:4px}
 </style></head><body>
 <div class="cds-root [--session-rail-w:20rem]"><div class="dframe-sidebar" role="complementary" aria-label="Sidebar"><div class="side-body"><div class="dframe-nav-scroll"><div id="lists" style="display:contents"><div class="group/section" id="pins" data-pinned-list hidden></div><div class="df-recents-anchor"><div class="group/section" id="list"></div></div></div></div><div class="df-bottom-tray">You</div></div></div>
-<main style="flex:1;padding:20px;opacity:.5">claude.ai stand-in</main>
+<main data-testid="epitaxy-virtual-transcript" style="flex:1;padding:20px;opacity:.5">claude.ai stand-in</main>
 <div class="rail" data-epitaxy-rail-column data-session-rail-flat="docked"><aside aria-label="Activity panel"><div>Environment</div></aside></div>
 <div class="pane" hidden role="region" aria-label="Side panel" data-perf-region="side_pane"><div class="strip"></div><div class="body">Changes, Files, Side chat</div></div></div>
 <script>
@@ -44,7 +44,7 @@ ul{list-style:none;margin:0;padding:0}.sb-row{position:relative}.cds-btn-back{di
     pins.innerHTML = pinned.length ? `<div data-row-key="label:pinned" class="df-drag-shiftable"><div class="sb-head"><h2><button class="cds-btn" style="width:auto" data-group-toggle>Pinned</button></h2></div></div>` + sessions.filter((s) => pinned.includes(s.id)).map(row).join('') : '';
   };
   const row = (s) => { const here = location.pathname, btn = (label, glyph) => `<button type="button" class="cds-btn" aria-label="${label}" aria-haspopup="menu" aria-expanded="false">${glyph}</button>`;
-    return `<div data-row-key="code:${s.id}" class="relative df-drag-shiftable"><div><ul role="none"><li class="sb-row"><a class="sb-row-main hit-row-main" href="/code/${s.id}" ${here.endsWith(s.id) ? 'aria-current="page"' : ''}><div class="sb-row-title dframe-fade-label"><span data-plain-title>${s.name}</span>${s.state ? `<span class="sr-only" data-session-status> ${s.state}</span>` : ''}<span class="sr-only"> my-pc · ${s.pc || 'Connected'}</span></div></a><div data-row-decoration>${s.state === 'Running' ? '●' : '▭'}</div><div class="end" data-row-controls>${btn('More options for ' + s.name, '⋯')}</div></li></ul></div></div>`; };
+    return `<div data-row-key="code:${s.id}" class="relative df-drag-shiftable"><div><ul role="none"><li class="sb-row"><a class="sb-row-main hit-row-main" href="/code/${s.id}" ${here.endsWith(s.id) ? 'aria-current="page"' : ''}><div class="sb-row-title dframe-fade-label"><span data-plain-title>${s.name}</span>${s.state ? `<span class="sr-only" data-session-status> ${s.state}</span>` : ''}<span class="sr-only"> my-pc · ${s.pc || 'Connected'}</span></div></a><div data-row-decoration><span role="img">${s.state === 'Running' ? '●' : '▭'}</span></div><div class="end" data-row-controls>${btn('More options for ' + s.name, '⋯')}</div></li></ul></div></div>`; };
   // a row's menu, in a layer of its own at the end of the page
   lists.addEventListener('click', (e) => { const b = e.target.closest('[aria-label^="More options"]'); if (!b) return;
     const item = (id, name) => `<div role="menuitem" data-testid="${id}">${name}</div>`, r = b.getBoundingClientRect();

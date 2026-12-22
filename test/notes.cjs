@@ -53,9 +53,32 @@ require('./harness.cjs')(async ({ ctx, ok, as, SID }) => {
   ok(await card.locator('.add textarea').inputValue() === 'half a thought', 'and keeps what was being typed');
   await put('Right panel');
   ok(await at() === 'panel', 'and back to the right');
+  // minimized, they are dragged too
+  const slotIn = page.locator('#claude-code-notes-menu .slot.in'), small = page.locator('#claude-code-notes .pill');
+  const take = async (x, y) => { const b = await small.boundingBox(); await page.mouse.move(b.x + 10, b.y + 10); await page.mouse.down(); await page.mouse.move(x, y, { steps: 8 }); };
+  await put('Floating'); await card.locator('.min').click(); await small.waitFor();
+  await take(500, 400); await page.waitForTimeout(100); await page.mouse.up(); await page.waitForTimeout(300);
+  const p0 = await small.boundingBox();
+  ok(await small.isVisible() && !(await card.count()) && Math.abs(p0.x + 10 - 500) < 3 && Math.abs(p0.y + 10 - 400) < 3, 'minimized they can be dragged, and stay small where they are dropped');
+  await take(140, 300); ok(await slotIn.count() === 1 && await small.count() === 1, 'over the session list their place there lights up');
+  await page.keyboard.press('Escape'); await page.mouse.up(); await page.waitForTimeout(200);
+  ok(Math.abs((await small.boundingBox()).x - p0.x) < 2 && await at() === 'page', 'Escape puts the small one back');
+  await take(140, 300); await page.mouse.up(); await page.waitForTimeout(300);
+  ok(await at() === 'list' && await card.locator('.add textarea').isVisible(), 'dropped on a side they open there');
+  await put('Floating'); await card.locator('.min').click(); await take(500, 400); await page.mouse.move(...[(await box('.rail')).x + 150, 300], { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(300);
+  ok(await at() === 'panel' && await card.locator('.add textarea').isVisible(), 'and on the other side too');
+  await put('Floating'); await card.locator('.min').click(); await small.click();
+  ok(await card.isVisible() && await at() === 'page', 'a click still opens them where they are');
+  await put('Right panel'); await card.locator('.fold').click();
+  { const b = await card.locator('.head').boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + 14); await page.mouse.down(); await page.mouse.move(140, 300, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(300); }
+  ok(await at() === 'list' && await card.locator('.add textarea').isVisible(), 'folded in one panel and dragged to the other, they open there');
+  await put('Right panel');
   await page.evaluate(() => { document.querySelector('.rail').hidden = true; });
   const pill = page.locator('#claude-code-notes .pill'); await pill.waitFor();
-  ok(await at() === 'page', 'that panel closed, a small pill stays'); await pill.click();
+  ok(await at() === 'page', 'that panel closed, a small pill stays');
+  await take(600, 500); await page.mouse.up(); await page.evaluate(() => { document.querySelector('.rail').hidden = false; }); await page.waitForTimeout(500);
+  ok(await at() === 'panel', 'moved out of the way, it still goes back to its panel when that opens');
+  await page.evaluate(() => { document.querySelector('.rail').hidden = true; }); await pill.waitFor(); await pill.click();
   ok(await card.isVisible() && await card.locator('.add textarea').inputValue() === 'half a thought', 'and opens the notes over the page');
   await page.evaluate(() => { document.querySelector('.rail').hidden = false; }); await page.waitForTimeout(500);
   ok(await at() === 'panel', 'the panel back, so are the notes');

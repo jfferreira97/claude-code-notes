@@ -6,7 +6,7 @@
 // with CSS anchor positioning: for the page they are still where they were. Two small buttons are added: one beside the list's own heading button, one on each master (fold/unfold).
 // If claude.ai changes its page and the rows are not recognised, nothing is tagged and the list looks as it always did.
 (() => {
-  const LINK = 'a[href*="/code/session_"]';
+  const { page } = ccn, LINK = page.sessionLink;
   const sidOf = (a) => a.getAttribute('href').match(/\/code\/(session_[A-Za-z0-9]+)/)?.[1];
   const NS = 'http://www.w3.org/2000/svg';
   const svg = (d) => { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('width', 16); s.setAttribute('height', 16); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', 1.3); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); s.append(p); return s; };
@@ -16,8 +16,8 @@
     : 'M4 1h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H4a3 3 0 0 1-3-3V4a3 3 0 0 1 3-3Zm0 1.3A1.7 1.7 0 0 0 2.3 4v8A1.7 1.7 0 0 0 4 13.7h8a1.7 1.7 0 0 0 1.7-1.7V4A1.7 1.7 0 0 0 12 2.3Z'}'/></svg>`)}") center/contain no-repeat`;
 
   // the row whose menu is open is a thread (one pinned by itself keeps its menu whole, to be able to unpin it)
-  const THREAD_MENU = '[data-ccn-role=thread]:not([data-pinned-list] *) :is([data-menu-open=true],[aria-haspopup=menu][aria-expanded=true])';
-  const ALONE = '[data-testid=session-menu-pin],[data-testid=session-menu-move]';
+  const THREAD_MENU = `[data-ccn-role=thread]:not(${page.pinned} *) ${page.rowMenuOpen}`;
+  const ALONE = `${page.menuPin},${page.menuMove}`;
   // every colour comes from the row's own text colour, so light, dark and any later theme just work
   const LOOK = `
     [data-ccn-role=master] a > :first-child{margin-inline-start:18px !important}
@@ -27,8 +27,8 @@
     [data-ccn-through]{position:static !important}
     /* a thread follows its master, so pinning or moving it alone would do nothing: its menu leaves those two out */
     :root:has(${THREAD_MENU}) [role=menu] :is(${ALONE}),
-    :root:has(${THREAD_MENU}) [role=menu] [role=group]:has(> [data-testid=session-menu-move]:only-child),
-    :root:has(${THREAD_MENU}) [role=menu] [role=separator]:has(+ [role=group] > [data-testid=session-menu-move]:only-child){display:none !important}
+    :root:has(${THREAD_MENU}) [role=menu] [role=group]:has(> ${page.menuMove}:only-child),
+    :root:has(${THREAD_MENU}) [role=menu] [role=separator]:has(+ [role=group] > ${page.menuMove}:only-child){display:none !important}
     [data-ccn-role=thread]::before{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:-2px;height:18px;width:9px;box-sizing:border-box;
       border:solid currentColor;border-width:0 0 1px 1px;border-bottom-left-radius:6px;opacity:.28}
     [data-ccn-role=thread]:not([data-ccn-last])::after{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:14px;bottom:1px;width:1px;background:currentColor;opacity:.28}
@@ -62,13 +62,13 @@
   // ---- reading the page
   // a session's row: the list item around its link (the class first, else the widest box that holds only this session)
   const rowOf = (a) => {
-    const known = a.closest('[data-row-key],.df-drag-shiftable'); if (known) return known;
-    let el = a; while (el.parentElement && !el.parentElement.matches('aside,nav,[role=complementary],.dframe-sidebar,body') && el.parentElement.querySelectorAll(LINK).length === 1) el = el.parentElement;
+    const known = a.closest(page.row); if (known) return known;
+    let el = a; while (el.parentElement && !el.parentElement.matches(`aside,nav,[role=complementary],${page.sidebar},body`) && el.parentElement.querySelectorAll(LINK).length === 1) el = el.parentElement;
     return el;
   };
   // the box that lays the rows out: a wrapper with display:contents is not one
   const listOf = (row) => { let el = row.parentElement; while (el?.parentElement && getComputedStyle(el).display === 'contents') el = el.parentElement; return el; };
-  const sidebar = () => document.querySelector('.dframe-sidebar') || [...document.querySelectorAll('aside,[role=complementary]')].find((e) => e.querySelector(LINK));
+  const sidebar = () => document.querySelector(page.sidebar) || [...document.querySelectorAll('aside,[role=complementary]')].find((e) => e.querySelector(LINK));
   const titleOf = (a) => { const w = document.createTreeWalker(a, NodeFilter.SHOW_TEXT); while (w.nextNode()) { const t = w.currentNode.data.trim(); if (t) return t; } return ''; };
   const rows = () => {
     const side = sidebar(), out = new Map(); if (!side) return out;
@@ -96,7 +96,7 @@
       if (away && !(FAR && top.row.offsetHeight)) { away = false; under = under.filter((r) => r.list === top.list); }
       if (!under.length || !/flex|grid/.test(getComputedStyle(top.list).display)) continue;
       // a group goes to the top of its section, except in Pinned, whose order is the person's own
-      const first = !away || !top.list.matches('[data-pinned-list]');
+      const first = !away || !top.list.matches(page.pinned);
       if (first) for (const el of top.list.children) { if (el.querySelector(LINK)) break; tag(el, 'data-ccn-order', 'head'); }
       const open = !folded.has(g.id) || !!picking;
       tag(top.row, 'data-ccn-role', 'master'); if (first) tag(top.row, 'data-ccn-order', n++);
@@ -163,7 +163,7 @@
   function heading(all) {
     // a heading that only folds its section (Pinned) has no such button
     const own = [...new Set([...all.values()].map((r) => r.list))].flatMap((list) => [...list.children]).filter((el) => !el.querySelector(LINK))
-      .map((el) => [...el.querySelectorAll('button:not(.ccn-group,[data-group-toggle])')].at(-1)).find(Boolean);
+      .map((el) => [...el.querySelectorAll(`button:not(.ccn-group,${page.foldsSection})`)].at(-1)).find(Boolean);
     const old = document.querySelector('.ccn-group');
     if (!own) { old?.remove(); return; }
     let at = own; while (at.parentElement.children.length === 1) at = at.parentElement; // the button's own wrappers
@@ -295,8 +295,8 @@
   const MEANS = { 'Running': 'Claude is working in it now.', 'Something went wrong': 'It stopped on an error. Open it to see which.', 'Connected': 'Nothing running. Its computer is on, ready for a message.', 'Offline': 'The computer it runs on is not connected.' };
   function status(row) {
     const say = (el) => (el?.textContent || '').trim();
-    const main = say(row.querySelector('[data-session-status]')) || row.querySelector('[data-row-decoration] [aria-label]')?.getAttribute('aria-label') || '';
-    const where = say([...row.querySelectorAll('a .sr-only')].find((el) => !el.matches('[data-session-status]'))).split(' · ').filter(Boolean);
+    const main = say(row.querySelector(page.status)) || row.querySelector(`${page.symbol} [aria-label]`)?.getAttribute('aria-label') || '';
+    const where = say([...row.querySelectorAll(page.words)].find((el) => !el.matches(page.status))).split(' · ').filter(Boolean);
     const pc = MEANS[where.at(-1)] ? where.pop() : '';
     return { word: main || pc, where: [...where, main && pc === 'Offline' ? pc : ''].filter(Boolean).join(' · ') };
   }
@@ -316,9 +316,9 @@
   }
   addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') return;
-    const row = !picking && !e.buttons && watched?.contains(e.target) && e.target.closest('[data-row-key],.df-drag-shiftable');
+    const row = !picking && !e.buttons && watched?.contains(e.target) && e.target.closest(page.row);
     const on = !row || !row.querySelector(LINK) ? '' : e.target.closest('.ccn-fold') ? 'fold' : e.clientX > row.getBoundingClientRect().right - 36 ? 'end' : '';
-    if (!on || row.querySelector('[aria-haspopup=menu][aria-expanded=true]')) { if (over) unhint(); return; }
+    if (!on || row.querySelector(page.menuOpen)) { if (over) unhint(); return; }
     if (over?.row === row && over.on === on) return;
     const soon = !!hint.firstChild; unhint(); over = { row, on };
     wait = setTimeout(() => tell(row, on), soon ? 0 : 250);
@@ -342,6 +342,32 @@
     if (side !== watched) { seen.disconnect(); watched = side; if (side) seen.observe(side, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] }); safe(); }
     if (location.pathname !== path) { path = location.pathname; safe(); }
   }
+
+  // ---- how to tell that all this still works (see page.js)
+  const wide = () => { const s = sidebar(); return s && s.offsetWidth > 200 ? s : null; };
+  ccn.expect('groups', 'session groups', () => {
+    const side = wide(); if (!side) return null;
+    const all = rows();
+    // not one session in the list, and no section folded: the list is not read right (the open session, at least, is in it)
+    if (!all.size) return side.querySelector(`${page.foldsSection}[aria-expanded=false]`) || !side.querySelector('a[href]') ? null : false;
+    if (picking) return null;
+    let sure = null;
+    for (const g of ccn.groups) {
+      const top = all.get(g.master), first = ccn.ordered(g).slice(1).map((s) => all.get(s.id)).find((r) => r && !r.row.hasAttribute('data-ccn-hidden') && r.row.offsetHeight);
+      if (!top?.row.offsetHeight || !first || (first.list !== top.list && !FAR)) continue;
+      if (top.row.getAttribute('data-ccn-role') !== 'master' || Math.abs(first.row.getBoundingClientRect().top - top.row.getBoundingClientRect().bottom) > 10) return false;
+      sure = true;
+    }
+    return sure;
+  }, { near: sidebar });
+  ccn.expect('group-button', 'the button to group sessions', () => (!wide() || ![...rows().values()].some((r) => r.row.offsetHeight && !r.list.matches(page.pinned)) ? null : !!document.querySelector('.ccn-group')?.offsetWidth), { near: sidebar });
+  ccn.expect('symbols', 'what the symbols of the sessions mean', () => {
+    const with_ = wide() ? [...rows().values()].filter((r) => r.row.offsetHeight && r.row.querySelector(`${page.symbol} :is(svg,[role=img],[data-cds=Icon])`)) : [];
+    return with_.length ? with_.some((r) => status(r.row).word) : null;
+  }, { near: () => rows().values().next().value?.row });
+  // open only for a moment: twice is enough
+  ccn.expect('menu', 'the short menu of a thread', () => (document.querySelector(`:root ${THREAD_MENU}`) && document.querySelector('[role=menu] [role=menuitem]') ? !!document.querySelector(ALONE) : null), { need: 2, near: () => document.querySelector('[role=menu]') });
+
   ccn.onGroups(safe);
   follow(); setInterval(follow, 400);
 })();
