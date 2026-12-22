@@ -43,7 +43,7 @@
     .txt{white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;padding-right:46px}
     li:not(.full) .txt:not([contenteditable]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
     .txt[contenteditable]{outline:1px solid var(--accent);outline-offset:4px;border-radius:4px;padding-right:0}
-    .meta{display:flex;gap:6px;font-size:11px;line-height:16px;color:var(--ph);margin-top:2px;white-space:nowrap;flex-wrap:wrap}
+    .meta{display:flex;gap:0 6px;font-size:11px;line-height:16px;color:var(--ph);margin-top:2px;white-space:nowrap;flex-wrap:wrap}
     .meta .nid{font-family:var(--mono);cursor:text;user-select:all;-webkit-user-select:all}.nid.ok{color:var(--good)}
     .lnk{color:var(--fg2);font-size:12px}.lnk:hover{color:var(--fg);text-decoration:underline}.exp[hidden]{display:none}
     .acts{position:absolute;top:4px;right:4px;display:flex;opacity:.55}li:hover .acts,li:focus-within .acts{opacity:1}
