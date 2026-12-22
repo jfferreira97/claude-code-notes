@@ -11,7 +11,9 @@ body{margin:0;height:100vh;display:flex;font:14px/19px system-ui;color:var(--fg)
 .rail{width:300px;flex:none;border-left:1px solid var(--line)}.rail[hidden]{display:none}.rail aside{display:flex;flex-direction:column;height:100%}.rail aside>div:not(#claude-code-notes){flex:1;min-height:0;overflow:auto;padding:14px 16px;font-size:13px;opacity:.7}
 .pane{width:460px;flex:none;border-left:1px solid var(--line);position:relative;display:flex;flex-direction:column;height:100vh}.pane[hidden]{display:none}.pane>.strip{flex:none;height:45px}.pane>.body{flex:1;min-height:0;display:grid;place-items:center;overflow:auto;font-size:13px}
 .dframe-sidebar{position:relative;flex:none;width:288px;height:100vh;box-sizing:border-box;background:var(--bg);border-right:1px solid var(--line)}
-.dframe-nav-scroll{flex:1;min-height:0;overflow:auto}
+.dframe-nav-scroll{position:relative;display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto}.df-recents-anchor{flex:1 0 auto}
+.end>[aria-label^="More"]{display:none}.df-drag-shiftable:hover .end>[aria-label^="More"]{display:inline-grid}.df-drag-shiftable:hover [data-row-decoration]{display:none}[data-row-decoration]{position:absolute;right:12px;top:7px;opacity:.6}
+.pop{position:fixed;z-index:9;width:180px;padding:4px;border-radius:10px;background:#2b2a28}.pop [role=menuitem]{padding:4px 8px}.pop [role=separator]{height:1px;margin:4px;background:#555}
 .group\/section{position:relative;display:flex;flex-direction:column;gap:1px}
 .sb-head{display:flex;align-items:center;min-height:32px;padding:0 4px 0 10px;font-size:12px}.sb-head h2{flex:1;margin:0;font:inherit;opacity:.7}
 .cds-btn{all:unset;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;opacity:.7;cursor:pointer}.cds-btn:hover{background:var(--hover);opacity:1}
@@ -23,20 +25,31 @@ body{margin:0;height:100vh;display:flex;font:14px/19px system-ui;color:var(--fg)
 ul{list-style:none;margin:0;padding:0}.sb-row{position:relative}.cds-btn-back{display:none}
 .end{position:absolute;right:4px;top:4px}
 </style></head><body>
-<div class="cds-root"><div class="dframe-sidebar" role="complementary" aria-label="Sidebar"><div class="side-body"><div class="dframe-nav-scroll"><div class="group/section" id="list"></div></div><div class="df-bottom-tray">You</div></div></div>
+<div class="cds-root"><div class="dframe-sidebar" role="complementary" aria-label="Sidebar"><div class="side-body"><div class="dframe-nav-scroll"><div id="lists" style="display:contents"><div class="group/section" id="pins" data-pinned-list hidden></div><div class="df-recents-anchor"><div class="group/section" id="list"></div></div></div></div><div class="df-bottom-tray">You</div></div></div>
 <main style="flex:1;padding:20px;opacity:.5">claude.ai stand-in</main>
 <div class="rail" data-epitaxy-rail-column><aside aria-label="Activity panel"><div>Environment</div></aside></div>
 <div class="pane" hidden role="region" aria-label="Side panel" data-perf-region="side_pane"><div class="strip"></div><div class="body">Changes, Files, Side chat</div></div></div>
 <script>
   // like the real page, the list is redrawn from data, and rows open their session without loading a page
-  const list = document.getElementById('list'); window.opened = []; window.sessions = [];
+  const list = document.getElementById('list'); window.opened = []; window.sessions = []; window.pinned = [];
+  const lists = document.getElementById('lists'), pins = document.getElementById('pins');
   window.render = () => {
     const here = location.pathname;
     const btn = (label, glyph) => `<button type="button" class="cds-btn group/btn df-heading-btn" aria-label="${label}" aria-haspopup="menu" aria-expanded="false"><span class="cds-btn-back"></span><span class="cds-btn-content"><span aria-hidden="true">${glyph}</span></span></button>`;
     list.innerHTML = `<div data-row-key="label:recents" class="df-drag-shiftable"><div class="sb-head"><h2><button class="cds-btn" style="width:auto">Recents</button></h2><div style="display:flex"><span data-group-sort-trigger>${btn('Group and sort', '≡')}</span></div></div></div>` +
       '<div class="contents" style="display:contents"><div hidden data-make-room></div>' +
-      sessions.map((s) => `<div data-row-key="code:${s.id}" class="relative df-drag-shiftable"><div><ul role="none"><li class="sb-row"><a class="sb-row-main hit-row-main" href="/code/${s.id}" ${here.endsWith(s.id) ? 'aria-current="page"' : ''}><div class="sb-row-title dframe-fade-label"><span data-plain-title>${s.name}</span><span class="sr-only"> Running</span></div></a><div class="end" data-row-controls>${btn('More options for ' + s.name, '⋯')}</div></li></ul></div></div>`).join('') +
+      sessions.filter((s) => !pinned.includes(s.id)).map(row).join('') +
       '<div class="more-row" style="padding:6px 10px;font-size:12px;opacity:.6">Show more</div></div>';
+    pins.style.display = pinned.length ? '' : 'none';
+    pins.innerHTML = pinned.length ? `<div data-row-key="label:pinned" class="df-drag-shiftable"><div class="sb-head"><h2><button class="cds-btn" style="width:auto" data-group-toggle>Pinned</button></h2></div></div>` + sessions.filter((s) => pinned.includes(s.id)).map(row).join('') : '';
   };
-  list.addEventListener('click', (e) => { const a = e.target.closest('a'); if (!a) return; e.preventDefault(); opened.push(a.getAttribute('href')); history.pushState(null, '', a.getAttribute('href')); render(); });
+  const row = (s) => { const here = location.pathname, btn = (label, glyph) => `<button type="button" class="cds-btn" aria-label="${label}" aria-haspopup="menu" aria-expanded="false">${glyph}</button>`;
+    return `<div data-row-key="code:${s.id}" class="relative df-drag-shiftable"><div><ul role="none"><li class="sb-row"><a class="sb-row-main hit-row-main" href="/code/${s.id}" ${here.endsWith(s.id) ? 'aria-current="page"' : ''}><div class="sb-row-title dframe-fade-label"><span data-plain-title>${s.name}</span>${s.state ? `<span class="sr-only" data-session-status> ${s.state}</span>` : ''}<span class="sr-only"> my-pc · ${s.pc || 'Connected'}</span></div></a><div data-row-decoration>${s.state === 'Running' ? '●' : '▭'}</div><div class="end" data-row-controls>${btn('More options for ' + s.name, '⋯')}</div></li></ul></div></div>`; };
+  // a row's menu, in a layer of its own at the end of the page
+  lists.addEventListener('click', (e) => { const b = e.target.closest('[aria-label^="More options"]'); if (!b) return;
+    const item = (id, name) => `<div role="menuitem" data-testid="${id}">${name}</div>`, r = b.getBoundingClientRect();
+    b.setAttribute('aria-expanded', true); const m = document.createElement('div'); m.className = 'pop'; m.style.cssText = `left:${r.left}px;top:${r.bottom}px`; document.body.append(m);
+    m.innerHTML = `<div role="menu"><div role="group">${item('session-menu-open-in', 'Open in')}</div><div role="separator"></div><div role="group">${item('session-menu-pin', 'Pin')}${item('rename-session-trigger', 'Rename')}</div><div role="separator"></div><div role="group">${item('session-menu-move', 'Move')}</div><div role="separator"></div><div role="group">${item('archive-session-trigger', 'Archive')}</div></div>`;
+    m.onclick = () => { m.remove(); b.setAttribute('aria-expanded', false); }; });
+  lists.addEventListener('click', (e) => { const a = e.target.closest('a'); if (!a) return; e.preventDefault(); opened.push(a.getAttribute('href')); history.pushState(null, '', a.getAttribute('href')); render(); });
 </script></body></html>

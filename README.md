@@ -3,7 +3,7 @@
 Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions that belong together.
 
 - **Notes.** Claude pins what must not be forgotten; you add your own, by typing or by voice. They stay on the session's page until closed.
-- **Groups.** Pick the sessions that go together, in claude.ai's own session list, and say which one is the master. Its threads sit under it, like a tree.
+- **Groups.** Pick the sessions that go together, in claude.ai's own session list, and say which one is the master. Its threads sit under it, like a tree. Pin or move the master and its threads go along. Point at the symbol of a session to read what it means.
 - **Send a note.** Hand a note to any session of the group. It starts working on it, and its answer comes back into the same note: done, not done, or a question you answer right there.
 
 ![a group in the sidebar, and a note one of its sessions finished](docs/screenshot.png)

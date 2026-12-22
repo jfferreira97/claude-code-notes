@@ -53,6 +53,40 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SERVER, SID }) => {
   await page.waitForTimeout(600);
   ok((await (await raw('/groups')).json())[0].sessions.some((s) => s.name === 'Backend API'), 'a renamed session is renamed in the group');
 
+  // ---- what the symbols mean, the menu of a thread
+  await page.evaluate(([a, b]) => { sessions.find((s) => s.id === a).state = 'Running'; sessions.find((s) => s.id === b).pc = 'Offline'; render(); }, [A, B]);
+  const tip = page.locator('#claude-code-groups .tip'), end = async (sid) => { const r = await row(sid).boundingBox(); await page.mouse.move(r.x + r.width - 40, r.y + 16); await page.mouse.move(r.x + r.width - 14, r.y + 16); };
+  await end(A); await tip.waitFor();
+  ok(/^Running\s+Claude is working in it now\.\s+my-pc$/.test(await tip.innerText()), 'the symbol of a row says what it means');
+  await end(B); await page.waitForTimeout(350);
+  ok(/^Offline/.test(await tip.innerText()) && (await tip.boundingBox()).x > 288, 'another row, another meaning, beside the list');
+  const menu = page.locator('.pop [role=menu]'), items = async (sid) => { await end(sid); await row(sid).locator('[aria-label^=More]').click(); const t = (await menu.innerText()).split(/\s*\n\s*/).join(), lines = await menu.locator('[role=separator]:visible').count(), tips = await tip.count(); await menu.click(); return [t, lines, tips].join('|'); };
+  ok(await items(A) === 'Open in,Rename,Archive|2|0', 'the menu of a thread has no Pin and no Move');
+  ok(await items(SID) === 'Open in,Pin,Rename,Move,Archive|3|0' && await items(C) === 'Open in,Pin,Rename,Move,Archive|3|0', 'the master and the other sessions keep the whole menu');
+
+  // ---- the master pinned: its threads go with it
+  const pin = (ids) => page.evaluate((x) => { pinned = x; render(); }, ids);
+  await pin([SID]); await page.waitForTimeout(50);
+  const boxes = async () => { const r = []; for (const s of [SID, A, B, C]) r.push(await row(s).boundingBox()); return r; };
+  const near = (a, b) => Math.abs(a - b) < 1.5;
+  let [m, t1, t2, rest] = await boxes(); const label = await page.locator('[data-row-key="label:recents"]').boundingBox();
+  ok(await seen() === tree && near(t1.y, m.y + 34) && near(t2.y, m.y + 68) && near(t1.width, m.width) && label.y >= t2.y + 33 && rest.y > label.y, 'the master pinned, its threads are under it there, above the other section');
+  ok(await page.locator('.ccn-group').count() === 1 && await page.locator('[data-row-key="label:recents"] .ccn-group').count() === 1, 'the button to group stays beside its own heading');
+  await page.screenshot({ path: path.join(shots, 'pinned.png'), clip: { x: 0, y: 0, width: 420, height: 400 } });
+  await page.locator('.ccn-fold').click(); [m, , , rest] = await boxes().catch(() => []);
+  ok(await seen() === [SID, C].join() && (await page.locator('[data-row-key="label:recents"]').boundingBox()).y < label.y - 60, 'folds there too, and leaves no hole');
+  await page.locator('.ccn-fold').hover(); await tip.waitFor();
+  ok(/Show the 2 threads[^]*Backend API Running[^]*Mobile app Offline/.test(await tip.innerText()), 'folded, it says how its threads are');
+  await page.locator('.ccn-fold').click();
+  await row(B).locator('a').click(); ok(await page.evaluate(() => opened.at(-1)) === '/code/' + B, 'a thread under the pinned master opens as always');
+  await row(SID).locator('a').click();
+  await pin([A]); await page.waitForTimeout(50);
+  ok(await seen() === tree, 'a thread pinned by itself stays with its master');
+  ok(await items(A) === 'Open in,Pin,Rename,Move,Archive|3|0', 'and keeps its menu, to be unpinned');
+  await pin([]); await page.waitForTimeout(50);
+  ok(await seen() === tree && await page.locator('[data-ccn-at],[data-ccn-box],[data-ccn-through]').count() === 0, 'unpinned, all is as before');
+  await page.mouse.move(700, 300);
+
   // ---- sending
   await as(A)('/inbox'); // the backend session is online
   await page.waitForTimeout(5200);
