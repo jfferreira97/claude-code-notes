@@ -12,7 +12,7 @@ module.exports = async (test) => {
   const raw = (p, method = 'GET', body, headers = {}) => fetch(SERVER + p, { method, headers: { 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body) });
   const as = (sid) => async (p, method, body) => (await raw('/s/' + sid + p, method, body)).json();
   const ok = (cond, what) => { console.log((cond ? 'ok   ' : 'FAIL ') + what); if (!cond) process.exitCode = 1; };
-  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'server.mjs')], { env: { ...process.env, PORT: new URL(SERVER).port, DATA, NOTES_QUIET: '1' }, stdio: ['ignore', 'ignore', 'inherit'] });
+  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'server.mjs')], { env: { ...process.env, PORT: new URL(SERVER).port, DATA, NOTES_QUIET: '1', NOTES_RECORDS: path.join(DATA, 'records'), NOTES_FORK_CMD: `"${process.execPath}" "${path.join(__dirname, 'opener.cjs')}"`, OPENED: path.join(DATA, 'opened.log') }, stdio: ['ignore', 'ignore', 'inherit'] });
   let ctx;
   try {
     for (let i = 0; i < 50; i++) { try { await fetch(SERVER + '/health'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
@@ -21,7 +21,7 @@ module.exports = async (test) => {
     const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
     await sw.evaluate((s) => chrome.storage.sync.set({ server: s }), SERVER);
     await ctx.route('https://claude.ai/**', (r) => r.fulfill({ contentType: 'text/html', body: fs.readFileSync(path.join(__dirname, 'page.html'), 'utf8') }));
-    await test({ ctx, ok, raw, as, SERVER, SID: 'session_e2eMaster' });
+    await test({ ctx, ok, raw, as, SERVER, DATA, opened: Object.assign(() => { try { return fs.readFileSync(path.join(DATA, 'opened.log'), 'utf8').trim().split('\n'); } catch { return []; } }, { file: path.join(DATA, 'opened.log') }), SID: 'session_e2eMaster' });
   } catch (e) { ok(false, String(e.message).split('\n').slice(0, 4).join(' ')); console.error(e.stack); }
   finally {
     await ctx?.close(); srv.kill();

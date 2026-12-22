@@ -12,7 +12,8 @@ chrome.runtime.onMessage.addListener((msg, _from, reply) => {
         body: msg.body ? JSON.stringify(msg.body) : undefined,
         signal: AbortSignal.timeout(8000), // a server that does not answer shows as an error, not as an empty card
       });
-      reply(r.ok ? { data: await r.json() } : { error: 'http ' + r.status });
+      const data = await r.json().catch(() => null);
+      reply(r.ok ? { data } : { error: data?.error || 'http ' + r.status, status: r.status });
     } catch (e) { reply({ error: (e.name === 'TimeoutError' ? 'no answer from ' + server + ' (is Tailscale on?)' : String(e.message || e)) }); }
   })();
   return true;

@@ -2,10 +2,14 @@ export type NoteState = 'sent' | 'received' | 'working' | 'done' | 'question' | 
 export type Sent = { to: string; by: 'claude' | 'person'; state: NoteState; at: string; thread: { by: 'claude' | 'person'; text: string; at: string }[] }
 // `from`: the session of the group it was written in, when it is not this one
 export type Note = { id: string; text: string; at: string; by: 'claude' | 'person'; sent?: Sent; from?: string }
-export type Group = { id: string; master: string; sessions: { id: string; name: string; online?: boolean }[] }
+export type Group = { id: string; master: string; sessions: { id: string; name: string; online?: boolean; fork?: { of: string; n: number }; opening?: boolean }[] }
+// `of`: the session it belongs to (for a fork, the one it came from); `at`: null when there is none yet
+export type Sheet = { of: string; name?: string; text: string; at: string | null }
+// a turn that the usage limit ended: when, when the limit is over, and the note it was working on
+export type Cut = { at: number; until: number; note?: string }
 
 declare module 'claude-code' {
   interface PluginState {
-    'session-notes': { cursor: number }
+    'session-notes': { cursor: number; cut: Cut | null }
   }
 }

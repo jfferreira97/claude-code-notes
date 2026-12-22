@@ -1,12 +1,14 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
 
-import type { Group, Note, NoteState } from '../types'
+import type { Cut, Group, Note, NoteState, Sheet } from '../types'
 
 // Claude Code Notes, the session side. Claude keeps the notes with the `note` tool; they live on the notes server
 // (server/server.mjs), keyed by the claude.ai session id, where the Chrome extension shows them on the session's page.
 // Every few seconds this mod reads the person's changes (added, edited, closed) and puts them in Claude's context.
 // A note the person SENDS to this session is different: it starts a turn here, and Claude's answer goes back into the note.
+// The session also keeps a sheet: its memory, on one page. A new conversation, one that was summarized and every fork start from
+// it, so the conversation itself can be thrown away. One that has grown heavy brings its sheet up to date and compacts by itself.
 const SERVER = 'http://127.0.0.1:8260'
 const POLL_MS = 4000
 const PANE = 'session-notes'
@@ -15,15 +17,22 @@ const cursor = atom({ plugin: 'session-notes', key: 'cursor' } as const, -1)
 
 let sid = ''
 // The claude.ai session id (session_…), which is what the extension sees in the page URL; the local id outside claude.ai.
+// The first call can come before the connection is up. The local id is then the wrong one, so it is taken only where that server
+// is not listed at all; until it answers, this throws and every caller tries again later.
 async function sessionId($: EngineInterface): Promise<string> {
   if (sid) return sid
+  let why = ''
   try {
     const r = await $.mcp.call('claude-code-remote', 'get_session', {})
     const t = (r.content ?? []).map(c => ('text' in c ? String(c.text) : '')).join('')
-    const id = (JSON.parse(t) as { ccr?: { id?: string } }).ccr?.id
+    const id = /"id"\s*:\s*"(session_\w+)"/.exec(t)?.[1]
     if (id) return (sid = id)
-  } catch {}
-  return (sid = await $.session.id())
+    why = 'no id in the answer: ' + t.slice(0, 80)
+  } catch (err) { why = String((err as Error)?.message ?? err) }
+  const c = await $.mcp.connect('claude-code-remote').catch(() => undefined)
+  if (c && !c.isConnected && c.reason === 'unlisted') return (sid = await $.session.id())
+  void $.ui.log('session id not known yet: ' + why.slice(0, 200), { to: 'debug' })
+  throw new Error('the session id is not known yet')
 }
 
 const api = async ($: EngineInterface, path: string, method = 'GET', body?: unknown) => server($, '/s/' + (await sessionId($)) + path, method, body)
@@ -42,6 +51,7 @@ const group = async ($: EngineInterface) => {
   const me = await sessionId($)
   return ((await server($, '/groups')) as Group[]).find(g => g.sessions.some(s => s.id === me))
 }
+const sheet = async ($: EngineInterface) => (await api($, '/sheet')) as Sheet
 const setState = ($: EngineInterface, id: string, state: NoteState, text?: string) => api($, '/notes/' + id + '/state', 'POST', { state, text })
 
 // ---- notes sent to this session
@@ -52,8 +62,9 @@ let turnNote: { turnId: string; id: string } | undefined
 // the engine puts a line of its own ("The session-notes plugin sent a message:") above a plugin's prompt
 const MARK = /(?:^|\n)\[sent note ([0-9a-f]{6})\]/
 async function pickUp($: EngineInterface) {
-  const inbox = (await api($, '/inbox')) as Note[]
-  if (!inbox.some(n => !queued.has(n.id))) return
+  const { tokens } = (await $.session.usage()).context
+  const inbox = (await api($, `/inbox?tokens=${tokens ?? 0}&busy=${busy ? 1 : 0}`)) as Note[]
+  if (!inbox.some(n => !queued.has(n.id))) return tidy($, tokens ?? 0)
   const g = await group($).catch(() => undefined)
   for (const n of inbox) {
     if (queued.has(n.id) || !n.sent) continue
@@ -71,7 +82,84 @@ async function pickUp($: EngineInterface) {
   }
 }
 
-type NoteEvent = { n: number; kind: 'added' | 'edited' | 'closed'; note: Note; before?: string }
+// ---- a heavy conversation is made light while nobody is using it: first the sheet is brought up to date, then it is compacted
+// Every message sends the whole conversation again. After an hour without use it is no longer cached and costs in full, so this
+// happens well before that. Only for a session that has a sheet: without one there is nowhere to keep what matters.
+const HEAVY = 150_000
+const IDLE_MS = 20 * 60_000
+let busy = false
+let tidyFrom = 0 // not before this: the usage limit is on
+let workedAt = 0 // when the last turn of real work ended; 0: none since the start, or since it was last made light
+let tidying: { askedAt: number; turnId?: string; ready?: boolean } | undefined
+const TIDY = '[sheet, then compact]'
+async function tidy($: EngineInterface, tokens: number) {
+  if (busy) return
+  if (tidying?.ready) {
+    tidying = undefined
+    workedAt = 0
+    await $.session.compact({ instructions: 'The session sheet is put back in the context after this, so do not repeat what it says. Keep what it lacks: work that is not finished, background jobs that are running, the last things the person said, and the exact paths and ids in use.' })
+    return
+  }
+  if (tidying || !workedAt || Date.now() < tidyFrom + 5 * 60_000 || tokens < HEAVY || Date.now() - workedAt < IDLE_MS) return
+  const s = await sheet($)
+  if (!s.at || s.of !== (await sessionId($))) return
+  tidying = { askedAt: Date.now() }
+  void $.prompt.submit({
+    text: `${TIDY} This conversation has grown to ${Math.round(tokens / 1000)}k tokens and nobody is using it now, so the session-notes plugin will compact it. First bring this session's sheet up to date with ` +
+      'the sheet tool (action "write", the whole sheet): what the person decided, where the work stands, what is running and what comes next. Whatever is not in it or in the project\'s own files may be lost. ' +
+      'Take out what is finished or no longer true. Do no other work, and answer in one short line, in the language of the conversation.',
+  }).catch(() => { tidying = undefined })
+}
+
+// ---- what the page shows of this session: what it is doing, what it needs, how full the plan is
+// The words are claude.ai's own summary of the session (get_session), so this costs nothing of the plan.
+// A turn that the usage limit cut is taken up again when the limit is over, so that nobody has to come back to say "go on".
+const cut = atom({ plugin: 'session-notes', key: 'cut' } as const, null as Cut | null)
+type Seen = { state?: 'working' | 'idle' | 'stopped'; since?: number; said?: string; needs?: string; until?: number }
+type Summary = { task_summary?: string; post_turn_summary?: { needs_action?: string; recent_action?: string; status_detail?: string; status_category?: string }; rate_limit_info?: { status?: string; resetsAt?: number } }
+let seen: Seen = {}
+let turnAt = 0 // when the turn that is running, or the last one, began or ended
+let looks = 0 // how often the summary was read since then
+let lookAt = 0
+let limits: { limits: SessionRateLimit[]; limitsAt: number } | undefined
+async function summary($: EngineInterface): Promise<Summary> {
+  const r = await $.mcp.call('claude-code-remote', 'get_session', {})
+  const s = (JSON.parse((r.content ?? []).map(c => ('text' in c ? String(c.text) : '')).join('')) as { ccr?: { external_metadata?: Summary } }).ccr?.external_metadata
+  return s ?? {}
+}
+async function tell($: EngineInterface) {
+  const now = Date.now(), c = await read($, cut)
+  // the summary comes a little after the turn ends; while one is running it changes as the work goes on
+  if (now >= lookAt) {
+    lookAt = now + (busy ? 20_000 : [8_000, 20_000, 60_000][looks++] ?? 15 * 60_000)
+    const s = await summary($).catch((): Summary => ({})), p = s.post_turn_summary
+    seen = busy ? { said: s.task_summary } : { said: p?.status_detail || p?.recent_action, needs: p?.needs_action }
+  }
+  await api($, '/status', 'POST', {
+    ...(c && !busy ? { said: undefined } : seen), state: busy ? 'working' : c ? 'stopped' : 'idle', since: turnAt || undefined, until: c && !busy ? c.until : undefined,
+    local: await $.session.id(), ...limits,
+  })
+}
+// was it the usage limit that ended this turn, and when is it over?
+async function limitHit($: EngineInterface): Promise<number | undefined> {
+  const last = JSON.stringify(await $.session.messages({ last: 1 }))
+  if (!/hit your [\w-]+(?: [\w-]+)? limit/i.test(last)) return undefined
+  const i = (await summary($).catch((): Summary => ({}))).rate_limit_info
+  if (i?.status === 'rejected' && i.resetsAt && i.resetsAt * 1000 > Date.now()) return i.resetsAt * 1000
+  const full = (await $.session.usage()).rateLimits.filter(l => l.percentUsed >= 99 && l.resetsAt).map(l => Date.parse(String(l.resetsAt)))
+  return full.length ? Math.max(...full) : undefined
+}
+async function goOn($: EngineInterface) {
+  const c = await read($, cut)
+  if (!c || busy || Date.now() < c.until + 60_000) return
+  await update($, cut, () => null)
+  void $.prompt.submit({
+    text: (c.note ? `[sent note ${c.note}] ` : '') + `The usage limit cut your last turn at ${new Date(c.at).toISOString().slice(11, 16)} UTC, and it is over now. Go on from where that turn stopped. First look at what is already done; if nothing is left, say so in one line.` +
+      (c.note ? ' When finished, answer in the note, as before.' : ''),
+  }).catch(() => {})
+}
+
+type NoteEvent = { n: number; kind: 'added' | 'edited' | 'closed' | 'news'; note: Note; before?: string }
 async function relay($: EngineInterface) {
   const r = (await api($, '/events?after=0')) as { events: NoteEvent[]; last: number }
   const seen = await read($, cursor)
@@ -84,7 +172,7 @@ async function relay($: EngineInterface) {
   const now = Date.now()
   for (const e of fresh)
     changes.push({ at: now, line:
-      e.kind === 'closed' ? `closed note ${e.note.id}: "${e.note.text}"`
+      e.kind === 'news' ? e.note.text : e.kind === 'closed' ? `closed note ${e.note.id}: "${e.note.text}"`
         : e.kind === 'edited' ? `edited note ${e.note.id} from "${e.before}" to "${e.note.text}"`
           : `added note ${e.note.id}: "${e.note.text}"` })
 }
@@ -108,6 +196,22 @@ const NOTE_TOOL: Parameters<EngineInterface['tool']['register']>[0] = {
     additionalProperties: false,
   },
 }
+const SHEET_TOOL: Parameters<EngineInterface['tool']['register']>[0] = {
+  name: 'sheet',
+  description:
+    'The sheet of this session: its memory, on one page, kept outside the conversation. A new conversation, a compacted one and every fork of this session start from it, so it must be true ' +
+    'and enough to go on with the work. action "read"; "write" (text: the WHOLE sheet, in place of the old one); "add" (text: one line; the only one a fork may use, on the sheet of the session it came from). ' +
+    'Write it when the person decides or changes something that lasts and when a piece of work ends, not on every turn. In the person\'s language, in this order: a first line with what this session looks after and what it is ' +
+    'on now (the other sessions see only that line); what the person wants, in their words; what is decided; where the work stands, with paths to files instead of copies of them; what comes next. Replace what changed and take out what is ' +
+    'over: never a diary. At most 8000 characters, no secrets.',
+  isDeferred: false,
+  inputSchema: {
+    type: 'object',
+    properties: { action: { type: 'string', enum: ['read', 'write', 'add'] }, text: { type: 'string' } },
+    required: ['action'],
+    additionalProperties: false,
+  },
+}
 // claude.ai sends a session its list of MCP servers, this tool's own among them; Claude Code then drops ours and, in a Remote Control
 // session, refuses the one sent: notes still arrived but could not be answered. So the tool is put back whenever it is gone.
 let restoring = false
@@ -115,15 +219,23 @@ async function keepTool($: EngineInterface) {
   if (restoring) return
   restoring = true
   try {
-    if (!(await $.tool.list()).some(t => t.name === 'mcp__session-notes__note')) await $.tool.register(NOTE_TOOL)
+    const have = (await $.tool.list()).map(t => t.name)
+    for (const tool of [NOTE_TOOL, SHEET_TOOL]) if (!have.includes('mcp__session-notes__' + tool.name)) await $.tool.register(tool)
   } finally { restoring = false }
 }
 
+let ticks = 0
 export const register: Register = on => {
+  // the plan's windows, as the last answer from the API reported them
+  on('session.measure', async ($, e, next) => {
+    if (e.rateLimits.length) limits = { limits: e.rateLimits, limitsAt: Date.now() }
+    return next(e)
+  })
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'notes', description: 'Show this session\'s sticky notes' })
     await $.tool.register(NOTE_TOOL)
-    $.clock.every(POLL_MS, () => { relay($).catch(() => {}); keepTool($).catch(() => {}).then(() => pickUp($)).catch(() => {}) })
+    await $.tool.register(SHEET_TOOL)
+    $.clock.every(POLL_MS, () => { relay($).catch(() => {}); keepTool($).catch(() => {}).then(() => pickUp($)).catch(() => {}); if (++ticks % 2 === 0) tell($).then(() => goOn($)).catch(() => {}) })
     return next(e)
   })
 
@@ -131,6 +243,11 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId !== undefined) return r
+    busy = true
+    turnAt = Date.now(); lookAt = turnAt + 8_000; seen = {}
+    await update($, cut, () => null) // whatever starts it, the session is at work again
+    if (tidying && e.text.includes(TIDY)) tidying.turnId = e.turnId
+    else tidying = undefined // the person is back: not now
     const id = MARK.exec(e.text)?.[1]
     turnNote = id ? { turnId: e.turnId, id } : undefined
     if (id) { queued.delete(id); await setState($, id, 'working').catch(() => {}) }
@@ -138,10 +255,22 @@ export const register: Register = on => {
   })
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
+    if (e.agentId !== undefined) return r
+    busy = false
+    turnAt = Date.now(); lookAt = turnAt + 8_000; looks = 0; seen = {}
+    const until = e.reason === 'aborted' ? undefined : await limitHit($).catch(() => undefined)
+    if (until && tidying?.turnId !== e.turnId) await update($, cut, () => ({ at: turnAt, until, note: turnNote?.turnId === e.turnId ? turnNote.id : undefined }))
+    if (until) tidyFrom = until
+    if (tidying?.turnId === e.turnId) {
+      // compacted only if the sheet was really written; if not, the conversation stays whole
+      const at = (await sheet($).catch(() => undefined))?.at
+      if (e.reason === 'answer' && !until && at && Date.parse(at) >= tidying.askedAt - 1000) tidying.ready = true
+      else { tidying = undefined; workedAt = until ? turnAt : 0 }
+    } else workedAt = Date.now()
     if (!turnNote || e.turnId !== turnNote.turnId) return r
     const { id } = turnNote
     turnNote = undefined
-    if (e.reason === 'answer') return r
+    if (e.reason === 'answer' || until) return r // cut by the limit: it goes on later, the note stays "working on it"
     const n = (await list($).catch(() => [])).find(x => x.id === id)
     if (n?.sent?.state === 'working') await setState($, id, 'notdone', e.reason === 'aborted' ? '(interrupted before it finished)' : '(the turn ended with an error)').catch(() => {})
     return r
@@ -188,23 +317,58 @@ export const register: Register = on => {
     }
   })
 
+  on('tool.run', { tool: 'mcp__session-notes__sheet' }, async ($, e) => {
+    const a = e as unknown as { action?: string; text?: string }
+    const text = String(a.text ?? '').trim()
+    try {
+      if (a.action !== 'read' && !text) return { deny: 'text is required' }
+      const s = (a.action === 'write' ? await api($, '/sheet', 'PUT', { text }) : a.action === 'add' ? await api($, '/sheet', 'POST', { text }) : await sheet($)) as Sheet
+      return { result: a.action === 'read' ? (s.at ? `Written ${s.at}:\n\n${s.text}` : '(no sheet yet)') : `saved (${s.text.length} characters)` }
+    } catch (err) {
+      return { deny: String((err as Error).message) }
+    }
+  })
+
+  // What a conversation starts from. The engine asks for it once, and again after a compaction or /clear.
+  on('prompt.context', async ($, e, next) => {
+    const r = await next(e)
+    try {
+      const me = await sessionId($), s = await sheet($), g = await group($), fork = g?.sessions.find(x => x.id === me)?.fork
+      if (!s.at && !fork) return r
+      const others = await Promise.all((g?.sessions ?? []).filter(x => x.id !== me && x.id !== s.of && !x.fork && !x.opening).map(async x => {
+        const o = (await server($, `/s/${x.id}/sheet`).catch(() => undefined)) as Sheet | undefined
+        const first = o?.text.split('\n').map(l => l.replace(/^#+\s*/, '').trim()).find(Boolean)
+        return first && `- "${x.name}": ${first.slice(0, 300)}`
+      }))
+      const text =
+        (fork
+          ? `This session is a FORK of "${s.name}": a new conversation, opened by the person for one job, that starts from the sheet of "${s.name}" and not from its conversation. The folder it started in is an empty one of its own; ` +
+            'the project is the folder around it, and its files are the real ones, not a copy. Other sessions work on the same files at the same time: look at what changed before touching a file, change only what the job needs, and stage only your own changes. ' +
+            'The job comes as a sent note or from the person here. When it is done, first add to the sheet (sheet tool, "add") one line with what was decided or changed that the session must know, then answer the note. ' +
+            'The fork is closed after that: leave nothing running that depends on it, and nothing worth keeping only in this conversation.\n\n'
+          : 'The sheet of this session: its memory, which outlives the conversation. Trust it over a summary, and check it against the files before relying on a detail. Keep it true with the sheet tool.\n\n') +
+        (s.at ? `Written ${s.at.slice(0, 16).replace('T', ' ')} UTC:\n\n${s.text.trim()}` : `("${s.name}" has no sheet yet: read the project's own files.)`) +
+        (others.some(Boolean) ? '\n\nWhat the other sessions of the group are on:\n' + others.filter(Boolean).join('\n') : '')
+      return { ...r, blocks: [...r.blocks, { name: 'sessionSheet', text }] }
+    } catch { return r }
+  })
+
   // Claude always knows what is pinned, after a reload or a summary too
   on('prompt.compose', async ($, e, next) => {
     const r = await next(e)
-    let l: Note[] = [], g: Group | undefined
-    const me = await sessionId($)
+    let l: Note[] = [], g: Group | undefined, me = ''
     // a note sent to another session, or written in one, is that session's business: it stays out of this one's context ("list" shows it)
-    try { l = (await list($)).filter(n => (n.sent ? n.sent.to === me && n.sent.state !== 'done' : !n.from)); g = await group($) } catch { return r }
+    try { me = await sessionId($); l = (await list($)).filter(n => (n.sent ? n.sent.to === me && n.sent.state !== 'done' : !n.from)); g = await group($) } catch { return r }
     while (changes.length && (changes.length > 20 || Date.now() - (changes[0]?.at ?? 0) > 6 * 3600e3)) changes.shift()
     if (!l.length && !changes.length && !g) return r
-    const label = (s: Group['sessions'][number]) => `"${s.name}"` + (s.id === g?.master ? ' (the master)' : '') + (s.id === me ? ' (this session)' : '')
+    const label = (s: Group['sessions'][number]) => `"${s.name}"` + (s.id === g?.master ? ' (the master)' : s.fork ? ' (a short-lived fork)' : '') + (s.id === me ? ' (this session)' : '')
     const text =
       (g ? `SESSION GROUP: this session is one of a group of lasting sessions the person keeps on claude.ai: ${g.sessions.map(label).join(', ')}. ` +
         'The master looks over the whole; each thread keeps to its own work. The person sends a note to a session to have it work on something. All of them show the same sticky notes; the ones from the other sessions are read with the `note` tool, "list".' + (l.length || changes.length ? '\n\n' : '') : '') +
       (l.length ? 'STICKY NOTES pinned to this session (the person sees them on the session page; keep them true with the `note` tool, remove one when it is done):\n' +
         l.map(n => `- ${n.id} (${n.at.slice(0, 16).replace('T', ' ')}, by ${n.by}${n.sent ? ', SENT to this session to work on, ' + (n.sent.state === 'question' ? 'waiting for the person to answer you' : n.sent.state) : ''}): ${n.text}`).join('\n') : '') +
       (changes.length ? (l.length ? '\n\n' : '') +
-        'Recent changes the person made to the notes. Information only: do not acknowledge them, mention them or work on them unless the person ' +
+        'Recent changes to the notes, made by the person, and news from the forks. Information only: do not acknowledge them, mention them or work on them unless the person ' +
         'asks in the conversation. Just keep them in mind (a closed note may mean that thing is off).\n' +
         changes.map(c => `- ${new Date(c.at).toISOString().slice(11, 16)} UTC: ${c.line}`).join('\n') : '')
     return { sections: [...r.sections, { id: 'session-notes:list', text, scope: 'session' as const }] }

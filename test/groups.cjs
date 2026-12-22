@@ -93,7 +93,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SERVER, SID }) => {
   await card.locator('.add textarea').fill('Add a health check to the API');
   await card.locator('.add .go').click();
   const to = page.locator('#claude-code-notes-menu .to');
-  ok(await to.locator('button').count() === 3 && /Shop.*master/.test(await to.locator('button').first().innerText().then((t) => t.replace(/\s+/g, ' '))), 'the list to send to: master first, then the threads');
+  ok(await to.locator('[data-to]').count() === 3 && /Shop.*master/.test(await to.locator('button').first().innerText().then((t) => t.replace(/\s+/g, ' '))), 'the list to send to: master first, then the threads');
   await page.screenshot({ path: path.join(shots, 'send.png') });
   await to.getByText('Backend API').click();
   await page.waitForTimeout(500);

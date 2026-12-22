@@ -18,6 +18,7 @@
   const PLANE = icon('M14 2 7.2 8.8M14 2 9.6 14 7.2 8.8 2 6.4Z'), CROSS = icon('M4 4l8 8M12 4l-8 8'), MINUS = icon('M3.5 8h9'), DOWN = icon('M4 6l4 4 4-4', 12), TICK = icon('M3.5 8.5l3 3 6-7', 14),
     MIC = icon('M8 1.8a2 2 0 0 1 2 2v3.7a2 2 0 0 1-4 0V3.8a2 2 0 0 1 2-2ZM3.8 7.4a4.2 4.2 0 0 0 8.4 0M8 11.6v2.6'), PIN = icon('M9.8 1.9l4.3 4.3-2.4.7-2.5 2.5.1 3-1 1-5.7-5.7 1-1 3 .1 2.5-2.5ZM5.4 10.6 2 14'),
     LEFT = icon('M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM6.5 2.5v11'), RIGHT = icon('M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM9.5 2.5v11'),
+    FORK = icon('M4.5 5.2v5.6M4.5 5.2a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2ZM4.5 14a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2ZM11.5 5.2a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2ZM11.5 5.2c0 3.6-7 1.9-7 5.6'), SHEET = icon('M4 1.8h5.4L12.5 5v9.2H4ZM9.3 1.8V5h3.2M6.2 8h4M6.2 10.8h4'),
     FLOAT = icon('M8.5 2.5h-5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-5M10.5 2.5h3v3M13.5 2.5 8 8');
   const STYLE = `<style>
     :host{all:initial}:host(.dock){display:block;box-sizing:border-box;flex:none;width:100%;min-width:0}:host(.right) .wrap{padding:0 6px 4px}
@@ -27,13 +28,13 @@
     /* the page's own greys, a step up from what is behind; the yellow is only the spine of each note, which turns the colour of its state once a session has it */
     .card{--y:#f5cf4e;display:flex;flex-direction:column;position:relative}
     .card.float{position:fixed;z-index:2147483000;width:300px;min-width:220px;min-height:90px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;transition:opacity .12s}.card.float.over{opacity:.55}
-    .off{display:flex;align-items:flex-start;gap:6px;margin:0 6px 6px;padding:6px 4px 6px 10px;border-radius:8px;background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--fg2);font-size:12px;line-height:17px}.off span{flex:1}
+    .card .off{display:flex;align-items:flex-start;gap:6px;margin:0 6px 6px;padding:6px 4px 6px 10px;border-radius:8px;background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--fg2);font-size:12px;line-height:17px}.card .off span{flex:1}
     .pill.over{opacity:.55}.dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--warn)}.fold .dot{margin-left:3px}
     .card.dock{background:color-mix(in srgb,var(--fg) 3%,transparent);border:1px solid var(--line);border-radius:12px;padding-bottom:2px}
     .head{display:flex;align-items:center;gap:2px;height:36px;flex:none;padding:0 6px 0 12px;user-select:none}
     .head{cursor:grab}.dock .head{padding-left:10px}
     .head .t{flex:1;min-width:0;display:flex;align-items:center;gap:6px;font-size:12px;font-variation-settings:var(--strong);font-weight:500;color:var(--fg2)}
-    .head .t b{font-weight:inherit;color:var(--ph)}.head .t.fold{cursor:pointer;flex:0 1 auto}.head .where{margin-left:auto}.head .t.fold:hover{color:var(--fg)}
+    .head .t b{font-weight:inherit;color:var(--ph)}.head .t.fold{cursor:pointer;flex:0 1 auto}.head .t.fold:hover{color:var(--fg)}
     .head .t svg{transition:transform .14s ease}.shut .head .t svg{transform:rotate(-90deg)}
     @media (prefers-reduced-motion:reduce){.head .t svg{transition:none}}
     .ib{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;color:var(--fg2)}.ib:hover,.ib.on{background:var(--hover);color:var(--fg)}
@@ -81,7 +82,19 @@
     .menu .h{padding:4px 8px 5px;font-size:12px;color:var(--fg2)}
     .menu button{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border-radius:7px}.menu button:hover,.menu button:focus-visible{background:var(--hover);outline:none}
     .menu .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.menu .r{font-size:11px;color:var(--ph);display:flex}
-    .menu i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--good)}.menu .off i{background:none;box-shadow:inset 0 0 0 1.5px var(--ph)}.menu .thread{padding-left:22px}
+    .menu i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--good)}.menu .off i{background:none;box-shadow:inset 0 0 0 1.5px var(--ph)}.menu .thread{padding-left:22px}.menu .fk{padding-left:36px}
+    .menu hr{border:0;border-top:1px solid var(--line);margin:5px 4px}.menu .ic{display:flex;color:var(--fg2);margin:0 -2px}.menu .big{padding:0 8px 6px 30px;font-size:11.5px;line-height:16px;color:var(--fg2)}
+    .menu .ck{flex:none;width:13px;height:13px;border:1px solid var(--ph);border-radius:4px;display:grid;place-items:center;margin:0 -3px}.menu [aria-checked=true] .ck{background:var(--solid);border-color:var(--solid);color:var(--page)}.menu [aria-checked=false] .ck svg{visibility:hidden}
+    .box{width:300px;max-height:70vh;padding:12px 14px}.box.wide{width:min(520px,calc(100vw - 16px))}.box h4{margin:0 0 6px;font:inherit;font-weight:500;font-variation-settings:var(--strong)}
+    .box p{margin:0 0 8px;color:var(--fg2);font-size:12.5px;line-height:18px}.box .q{color:var(--fg);padding-left:9px;border-left:3px solid #f5cf4e;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+    .box .bad{color:var(--bad)}.box .sheet{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fg);user-select:text}
+    .box b{font-weight:500;color:var(--fg)}.box label{position:relative;display:block}.box label svg{position:absolute;right:9px;top:9px;pointer-events:none;color:var(--fg2)}
+    .box select{all:unset;box-sizing:border-box;width:100%;margin-bottom:8px;padding:5px 26px 5px 9px;border:1px solid var(--line);border-radius:8px;background:var(--fill)}.box select:focus-visible{outline:2px solid var(--accent)}.box option{background:var(--surface);color:var(--fg)}
+    .usage{padding:2px 6px;border-radius:6px;font-size:12px;color:var(--fg2);font-variant-numeric:tabular-nums}.usage:hover,.usage.on{background:var(--hover)}.high:is(.usage),.high b{color:color-mix(in srgb,#d99a2b 78%,var(--fg)) !important}.full:is(.usage),.full b{color:var(--bad) !important}
+    .uw,.ur{position:relative;display:flex;align-items:baseline;gap:8px;padding-bottom:8px;margin-bottom:6px}.uw span:first-child,.ur .n{flex:1}.uw .r,.ur .r{display:flex;gap:8px;font-size:12px;color:var(--fg2)}.uw b,.ur b{min-width:34px;text-align:right;font-variant-numeric:tabular-nums}
+    .uw>i,.ur>i{all:unset;position:absolute;left:0;bottom:0;height:3px;border-radius:2px;background:var(--ph)}.uw>i{width:100%;background:var(--hover)}.uw>i>i{all:unset;display:block;height:3px;border-radius:2px;background:var(--fg2)}.uw.high>i>i{background:#d99a2b}.uw.full>i>i{background:var(--bad)}
+    .ur em{font-style:normal;font-size:11px;color:var(--ph)}.ur>i{opacity:.6}.ut{display:flex;align-items:center;gap:2px;margin:12px 0 8px;color:var(--fg2);font-size:12px}.ut span{flex:1}.menu .ut button{width:auto;padding:2px 8px;font-size:12px}.ut [aria-pressed=true]{background:var(--hover);color:var(--fg)}.box .un{margin:8px 0 0;font-size:11.5px;line-height:16px;color:var(--ph)}
+    .box .btns{display:flex;justify-content:flex-end;gap:6px;margin-top:4px}.menu .btns button{display:block;width:auto;padding:5px 12px;border-radius:8px}.menu .btns .do{background:var(--solid);color:var(--page)}.menu .btns .do[disabled]{opacity:.5;cursor:default}
   </style>`;
   // the notes, and the menus they open (apart, on the page itself: a panel would cut a menu off), each in a shadow root so
   // claude.ai's styles and ours never mix
@@ -165,12 +178,17 @@
 
   // ---- sending a note to a session of the group
   const stateOf = (n) => {
-    const s = ccn.groupOf(n.sent.to)?.sessions.find((x) => x.id === n.sent.to);
+    const s = ccn.groupOf(n.sent.to)?.sessions.find((x) => x.id === n.sent.to), q = n.sent.before;
+    if (s?.opening && n.sent.state === 'sent') return 'opening the fork…';
+    if (n.sent.held) return `waiting until #${n.sent.after} is done`;
+    if (q && s?.online) return `in the queue, ${q} before it`;
     return { sent: s && !s.online ? 'waiting, the session is offline' : 'sent', received: 'in the queue', working: 'working on it', done: 'done ✓', question: 'needs your answer', notdone: 'not done' }[n.sent.state] || n.sent.state;
   };
+  // the last note of a fork, done: closing it closes the fork (the server does it)
+  const endsFork = (n) => n.sent?.state === 'done' && ccn.forks && !!ccn.groupOf(n.sent.to)?.sessions.find((s) => s.id === n.sent.to)?.fork && notes.filter((x) => x.sent?.to === n.sent.to).length === 1;
   function sentHtml(n) {
     const s = n.sent, me = s.to === sid, ask = s.state === 'question' || replying.has(n.id);
-    const where = !me || ccn.groupOf(sid) ? '→ ' + esc(ccn.nameOf(s.to)) + ' · ' : ''; // the same words on the page of every session of the group
+    const where = !me || ccn.groupOf(sid) ? '→ ' + esc(ccn.groupOf(s.to) ? ccn.nameOf(s.to) : s.name || ccn.nameOf(s.to)) + ' · ' : ''; // the same words on the page of every session of the group
     return `<div class="sent ${s.state}"><span class="st">${where}${esc(stateOf(n))}</span>${s.thread.map((t) => `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? '' : 'you: '}${esc(t.text)}</div>`).join('')}${ask
       ? '<div class="field"><textarea class="reply" rows="1" maxlength="4000" placeholder="Answer, Enter sends"></textarea></div>'
       : ['done', 'notdone'].includes(s.state) ? '<div><button class="more lnk">Reply</button></div>' : ''}</div>`;
@@ -184,7 +202,7 @@
     const m = tos.firstChild, r = btn.getBoundingClientRect(), h = m.offsetHeight;
     m.style.left = Math.max(8, Math.min(innerWidth - 248, r.right - 240)) + 'px';
     m.style.top = (r.bottom + 4 + h > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
-    m.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; closeTos(); pick(b); };
+    m.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if ('check' in b.dataset) { b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true'); return; } const after = !!m.querySelector('[data-check][aria-checked=true]'); closeTos(); pick(b, after); };
     m.onkeydown = (e) => {
       const bs = [...m.querySelectorAll('button')], i = bs.indexOf(pop.activeElement);
       if (e.key === 'Escape') { closeTos(); btn.focus(); } else if (e.key === 'ArrowDown') bs[(i + 1) % bs.length].focus(); else if (e.key === 'ArrowUp') bs[(i - 1 + bs.length) % bs.length].focus(); else return;
@@ -192,12 +210,94 @@
     };
     m.querySelector('button').focus();
   }
-  // the sessions a note can go to: always this one, and the rest of its group (master first)
-  function sendMenu(btn, send) {
-    const g = ccn.groupOf(sid), all = g ? ccn.ordered(g) : [{ id: sid, name: 'This session', online: true }];
-    const row = (s) => { const master = g && s.id === g.master, tag = [master && 'master', g && s.id === sid && 'this one'].filter(Boolean).join(' · ');
-      return `<button role="menuitem" data-to="${s.id}" class="${s.online ? '' : 'off'}${g && !master ? ' thread' : ''}" title="${s.online ? 'online' : 'offline: it gets the note when it is back'}"><i></i><span class="n">${esc(s.name)}</span><span class="r">${tag}</span></button>`; };
-    menu(btn, `<div class="h">Send, and start working on it</div>${all.map(row).join('')}${g ? '' : '<button class="grp"><span class="n">Group sessions…</span></button>'}`, (b) => { if (b.dataset.to) send(b.dataset.to); else ccn.pick?.(); });
+  // the sessions a note can go to: always this one, and the rest of its group (master first). A long note is probably a job of its
+  // own, so for one of those the fork comes first, with the reason.
+  const LONG = 500;
+  function sendMenu(btn, text, send, note) {
+    const g = ccn.groupOf(sid), all = (g ? ccn.ordered(g) : [{ id: sid, name: 'This session', online: true }]).filter((s) => !s.opening);
+    const full = (s) => (s.tokens ? Math.round(s.tokens / 1000) + 'k' : '');
+    const row = (s) => { const master = g && s.id === g.master, tag = [master && 'master', g && s.id === sid && 'this one', full(s)].filter(Boolean).join(' · ');
+      return `<button role="menuitem" data-to="${s.id}" class="${s.online ? '' : 'off'}${s.fork ? ' fk' : g && !master ? ' thread' : ''}" title="${s.online ? 'online' : 'offline: it gets the note when it is back'}${s.tokens ? `; its conversation is ${full(s)} tokens long` : ''}"><i></i><span class="n">${esc(s.name)}</span><span class="r">${tag}</span></button>`; };
+    const long = text().length > LONG, waiting = notes.some((n) => n.id !== note && ['sent', 'received', 'working', 'question'].includes(n.sent?.state));
+    const fork = ccn.forks ? `<button role="menuitem" data-fork="1"><span class="ic">${FORK}</span><span class="n">In a new fork…</span></button>` : '';
+    menu(btn, `${fork && long ? `${fork}<div class="big">This is a long one. A fork does it apart, and the session stays light.</div><hr>` : ''}<div class="h">Send, and start working on it</div>${all.map(row).join('')}${g ? '' : '<button class="grp"><span class="n">Group sessions…</span></button>'}${waiting
+      ? `<hr><button role="menuitemcheckbox" data-check aria-checked="false" title="If the one before it is not done, this one is not started"><span class="ck">${icon('M3.5 8.5l3 3 6-7', 11)}</span><span class="n">Only after the one before is done</span></button>` : ''}${fork && !long ? '<hr>' + fork : ''}`,
+    (b, after) => { if (b.dataset.to) send(b.dataset.to, after); else if (b.dataset.fork) forkBox(btn, { text: text(), note }); else ccn.pick?.(); });
+  }
+  // a small window under one of our buttons, with its own content
+  function box(btn, html, wide) {
+    if (!btn.isConnected) btn = root.querySelector(btn.classList.contains('sheets') ? '.sheets' : '.fork') || btn; // redrawn meanwhile
+    closeTos(); btn.classList.add('on');
+    tos.innerHTML = `<div class="menu box${wide ? ' wide' : ''}" role="dialog">${html}</div>`;
+    const m = tos.firstChild, r = btn.getBoundingClientRect(), h = m.offsetHeight, w = m.offsetWidth;
+    m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
+    m.style.top = (r.bottom + 4 + h > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+    m.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); closeTos(); btn.focus(); } };
+    const no = m.querySelector('.cancel'); if (no) no.onclick = () => closeTos();
+    return m;
+  }
+  const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 48 * 60 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
+  // the session itself, or for a fork the one it came from
+  const lasting = () => { const s = ccn.groupOf(sid)?.sessions.find((x) => x.id === sid); return s?.fork?.of || sid; };
+  // nothing opens without this: which session it comes from, what it will know, and what it is for
+  function forkBox(btn, { text = '', note } = {}) {
+    const g = ccn.groupOf(sid), can = g ? ccn.ordered(g).filter((s) => !s.fork) : [{ id: sid, name: document.title.replace(/ [-–|\\] Claude.*$/, '').trim() || 'This session' }];
+    const m = box(btn, `<h4>Open a fork</h4><label><select aria-label="Fork of">${can.map((s) => `<option value="${s.id}"${s.id === lasting() ? ' selected' : ''}>of ${esc(s.name)}</option>`).join('')}</select>${DOWN}</label>
+      <p class="what">…</p>${text ? `<p class="q">${esc(text.slice(0, 400))}</p>` : ''}<p class="bad" hidden></p><div class="btns"><button class="cancel">Cancel</button><button class="do">${text ? 'Open and send' : 'Open fork'}</button></div>`);
+    const pick = m.querySelector('select'), what = m.querySelector('.what'), bad = m.querySelector('.bad'), go = m.querySelector('.do');
+    const say = async () => {
+      const of = pick.value, r = await call(`/s/${of}/sheet`); if (pick.value !== of || !m.isConnected) return;
+      const taken = (g?.sessions || []).filter((s) => s.fork?.of === of).map((s) => s.fork.n); let n = 1; while (taken.includes(n)) n++;
+      const name = can.find((s) => s.id === of).name;
+      what.innerHTML = `<b>${esc(name)} fork ${n}</b>: a new conversation, on the same files. ${r.data?.at ? `It starts from the sheet, written ${ago(r.data.at)}, not from the whole conversation.` : 'There is no sheet yet, so it will only know the project’s own files.'}`;
+    };
+    pick.onchange = say; say(); go.focus();
+    go.onclick = async () => {
+      go.disabled = true; bad.hidden = true;
+      const r = await call(`/s/${pick.value === lasting() ? sid : pick.value}/forks`, 'POST', { name: can.find((s) => s.id === pick.value).name, by: 'person', ...(note ? { note } : text ? { text } : {}) });
+      if (r.error) { bad.textContent = 'Not opened: ' + r.error; bad.hidden = false; go.disabled = false; return; }
+      if (text && !note) { draft = ''; draftSel = null; }
+      closeTos(); lastHtml = ''; await ccn.refreshGroups(); refresh();
+    };
+  }
+  function closeForkBox(btn, s) {
+    const left = notes.filter((n) => n.sent?.to === s.id && ['sent', 'received', 'working', 'question'].includes(n.sent.state)).length;
+    const m = box(btn, `<h4>Close ${esc(s.name)}?</h4><p>${left ? `It has ${left} note${left > 1 ? 's' : ''} not finished. ` : ''}Its files stay as they are. The conversation stays in claude.ai's list, offline.</p><p class="bad" hidden></p><div class="btns"><button class="cancel">Cancel</button><button class="do">Close fork</button></div>`);
+    const go = m.querySelector('.do'), bad = m.querySelector('.bad'); go.focus();
+    go.onclick = async () => { go.disabled = true; const r = await call(`/s/${s.id}/forks`, 'DELETE'); if (r.error) { bad.textContent = 'Not closed: ' + r.error; bad.hidden = false; go.disabled = false; return; } closeTos(); await ccn.refreshGroups(); refresh(); };
+  }
+  // the button in the heading: a new fork, or closing one that is open
+  function forkMenu(btn) {
+    const g = ccn.groupOf(sid), open = (g?.sessions || []).filter((s) => s.fork && !s.opening);
+    if (!open.length) { if (btn.classList.contains('on')) closeTos(); else forkBox(btn); return; }
+    menu(btn, `<button role="menuitem" data-new="1"><span class="ic">${FORK}</span><span class="n">New fork…</span></button><hr>` + open.map((s) => `<button role="menuitem" data-close="${s.id}"><span class="ic">${CROSS}</span><span class="n">Close ${esc(s.name)}…</span></button>`).join(''),
+      (b) => { if (b.dataset.close) closeForkBox(btn, open.find((s) => s.id === b.dataset.close)); else forkBox(btn); });
+  }
+  async function sheetBox(btn) {
+    if (btn.classList.contains('on')) return closeTos();
+    btn.classList.add('on');
+    const r = await call(`/s/${sid}/sheet`), s = r.data;
+    if (r.error) { box(btn, `<p class="bad">${esc(r.error)}</p>`); return; }
+    if (s.at) { box(btn, `<h4>Sheet${s.name ? ' of ' + esc(s.name) : ''}</h4><p>Written ${ago(s.at)}. Every new conversation of this session starts from it.</p><div class="sheet">${esc(s.text.trim())}</div>`, true); return; }
+    const m = box(btn, '<h4>No sheet yet</h4><p>The sheet is this session’s memory on one page: what you want, what is decided, where the work stands. New conversations and forks start from it.</p><div class="btns"><button class="cancel">Cancel</button><button class="do">Ask Claude to write it</button></div>');
+    m.querySelector('.do').onclick = () => { closeTos(); tell(`/s/${sid}/notes`, 'POST', { text: 'Write the sheet of this session, with the sheet tool.', by: 'person', to: s.of }); };
+  }
+  // ---- the plan: how full it is, and who used it
+  const DAY = 86400000, back = (ms) => (!ms ? '' : ms - Date.now() < DAY * 0.9 ? 'back at ' + new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'back ' + new Date(ms).toLocaleDateString([], { weekday: 'long' }) + ', ' + new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  const NAMES = { five_hour: '5 hours', seven_day: 'Week' };
+  let span = 'five_hour';
+  const level = (p) => (p >= 95 ? ' full' : p >= 80 ? ' high' : '');
+  // the window that will stop the work first: the 5 hours, unless the week is the fuller one and nearly over
+  function tight() { const w = ccn.usage?.windows || [], five = w.find((x) => x.kind === 'five_hour'), week = w.find((x) => x.kind === 'seven_day'); return week && week.percent >= 80 && week.percent > (five?.percent || 0) ? week : five || week; }
+  async function usageBox(btn) {
+    if (btn.classList.contains('on')) return closeTos();
+    btn.classList.add('on'); await ccn.refreshUsage();
+    const u = ccn.usage; if (!u) { box(btn, '<p>The notes server does not know the usage yet.</p>'); return; }
+    if (!u.used[span]) span = Object.keys(u.used)[0] || 'five_hour';
+    const g = ccn.groupOf(sid), row = (r) => { const s = g?.sessions.find((x) => x.id === r.id); return `<div class="ur"><span class="n">${esc(r.name)}${r.program ? ' <em>program</em>' : ''}</span><span class="r">${s?.tokens ? `<span title="How long its conversation is: all of it is sent again with every step">${Math.round(s.tokens / 1000)}k long</span>` : ''}<b>${r.share < 10 ? r.share : Math.round(r.share)}%</b></span><i style="width:${r.share}%"></i></div>`; };
+    const m = box(btn, `<h4>Usage</h4>${u.windows.map((w) => `<div class="uw${level(w.percent)}"><span>${NAMES[w.kind]}</span><span class="r">${back(w.resetsAt)}</span><b>${Math.round(w.percent)}%</b><i><i style="width:${Math.min(100, w.percent)}%"></i></i></div>`).join('') || '<p>No reading yet: it comes with the next answer of a session.</p>'}
+      <div class="ut"><span>Who used it</span>${Object.keys(u.used).map((k) => `<button data-span="${k}" aria-pressed="${k === span}">${NAMES[k]}</button>`).join('')}</div>${(u.used[span] || []).map(row).join('') || `<p>${u.reading ? 'Still reading…' : 'Nobody yet.'}</p>`}<p class="un">Shares of what Claude Code used on this machine, estimated from list prices.</p>`);
+    m.querySelectorAll('[data-span]').forEach((b) => { b.onclick = () => { span = b.dataset.span; closeTos(); usageBox(btn); }; });
   }
   // where the notes live
   function placeMenu(btn) {
@@ -206,7 +306,7 @@
       mode = b.dataset.mode; open = true; peek = false; typing = busy = false; editing = null; chrome.storage.local.set({ mode, open }); mount(); lastHtml = ''; draw();
     });
   }
-  document.addEventListener('pointerdown', (e) => { if (tos.firstChild && !e.composedPath().some((el) => el === tos || el.classList?.contains('go') || el.classList?.contains('where'))) closeTos(); }, true);
+  document.addEventListener('pointerdown', (e) => { if (tos.firstChild && !e.composedPath().some((el) => el === tos || ['go', 'where', 'fork', 'sheets', 'usage'].some((c) => el.classList?.contains(c)))) closeTos(); }, true);
   // a failed change is said on the card instead of being lost quietly
   const tell = async (path, method, body) => { const r = await call(path, method, body); await refresh(); if (r.error) { err = 'Not sent. Notes server: ' + r.error; lastHtml = ''; draw(); } return !r.error; };
 
@@ -228,10 +328,10 @@
     const dock = is === 'dock', shut = dock && !open;
     const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + n.sent.state : ''}"><div class="txt" title="Click to edit">${esc(n.text)}</div><button class="exp lnk" hidden>${full.has(n.id) ? 'Show less' : 'Show more'}</button>
       <div class="meta"><span title="${esc(ccn.groupOf(sid) ? 'Written in ' + ccn.nameOf(n.from || sid) : '')}">${n.by === 'claude' ? 'Claude' : 'you'}</span><span>${when(n.at)}</span><span class="nid" title="Click to copy">#${n.id}</span>${ccn.groupOf(sid) && !n.sent ? '<span class="free">not assigned</span>' : ''}</div>${n.sent ? sentHtml(n) : ''}${asking === n.id
-      ? '<div class="ask">Close? <button class="yes">Yes</button><button class="no">No</button></div>'
+      ? `<div class="ask">${endsFork(n) ? 'Close it and its fork?' : 'Close?'} <button class="yes">Yes</button><button class="no">No</button></div>`
       : `<div class="acts"><button class="ib go" title="${n.sent ? 'Send again, or to another session' : 'Send to a session'}" aria-label="Send this note to a session">${PLANE}</button><button class="ib x" title="Close this note" aria-label="Close this note">${CROSS}</button></div>`}</li>`;
     const count = shown().length, title = `Notes${count ? ` <b>${count}</b>` : ''}`;
-    const html = `<div class="card ${dock ? 'dock' : 'float'}${shut ? ' shut' : ''}"><div class="head" title="Drag to a side panel, or anywhere">${dock ? `<button class="t fold" title="${shut ? 'Show the notes' : 'Fold the notes'}" aria-expanded="${!shut}">${title}${DOWN}${shut ? warn : ''}</button>` : `<span class="t">${title}</span>`}<button class="ib where" title="Where the notes are" aria-label="Where the notes are">${{ left: LEFT, right: RIGHT, float: FLOAT }[mode]}</button>${dock ? '' : `<button class="ib min" title="Minimize" aria-label="Minimize">${MINUS}</button>`}</div>
+    const html = `<div class="card ${dock ? 'dock' : 'float'}${shut ? ' shut' : ''}"><div class="head" title="Drag to a side panel, or anywhere">${dock ? `<button class="t fold" title="${shut ? 'Show the notes' : 'Fold the notes'}" aria-expanded="${!shut}">${title}${DOWN}${shut ? warn : ''}</button><span style="flex:1"></span>` : `<span class="t">${title}</span>`}${ccn.usage && tight() ? `<button class="usage${level(tight().percent)}" title="Usage of the plan: ${NAMES[tight().kind]}" aria-label="Usage of the plan">${Math.round(tight().percent)}%</button>` : ''}<button class="ib sheets" title="The sheet of this session" aria-label="The sheet of this session">${SHEET}</button>${ccn.forks ? `<button class="ib fork" title="Forks: a new conversation for one job" aria-label="Forks">${FORK}</button>` : ''}<button class="ib where" title="Where the notes are" aria-label="Where the notes are">${{ left: LEFT, right: RIGHT, float: FLOAT }[mode]}</button>${dock ? '' : `<button class="ib min" title="Minimize" aria-label="Minimize">${MINUS}</button>`}</div>
       ${shut ? '' : `${off.length ? `<div class="off"><span>claude.ai changed its page. These may not work: ${esc(off.join(', '))}.</span><button class="ib hush" title="Hide this" aria-label="Hide this">${CROSS}</button></div>` : ''}${err ? `<div class="err">${esc(err)}</div>` : ''}
       ${count ? `<ul>${shown().map(noteHtml).join('')}</ul>` : (err ? '' : `<div class="empty">${loaded ? 'No notes yet.' : 'Loading…'}</div>`)}
       ${[...closing.values()].map((c) => `<div class="undo" data-id="${c.note.id}"><span>Closed: ${esc(c.note.text.slice(0, 60))}</span><button>Undo</button></div>`).join('')}
@@ -250,6 +350,9 @@
     const fold = card.querySelector('.fold'); if (fold) fold.onclick = () => { settle(); open = !open; chrome.storage.local.set({ open }); draw(); };
     const hush = card.querySelector('.hush'); if (hush) hush.onclick = () => ccn.hush();
     const where = card.querySelector('.where'); where.onclick = () => placeMenu(where);
+    const sheets = card.querySelector('.sheets'); sheets.onclick = () => sheetBox(sheets);
+    const use = card.querySelector('.usage'); if (use) use.onclick = () => usageBox(use);
+    const forks = card.querySelector('.fork'); if (forks) forks.onclick = () => forkMenu(forks);
     drag(card.querySelector('.head'));
     card.querySelectorAll('.rz').forEach((h) => (dock ? dockSize(card, h) : resize(card, h, h.dataset.d)));
     if (shut) return;
@@ -267,7 +370,7 @@
         const timer = setTimeout(async () => { closing.delete(id); await call(`/s/${s}/notes/${id}?by=person`, 'DELETE'); refresh(); }, UNDO_MS);
         closing.set(id, { note: n, timer }); draw();
       };
-      const go = li.querySelector('.go'); if (go) go.onclick = () => sendMenu(go, (to) => tell(`/s/${sid}/notes/${id}/send`, 'POST', { to, by: 'person' }));
+      const go = li.querySelector('.go'); if (go) go.onclick = () => sendMenu(go, () => n.text, (to, after) => tell(`/s/${sid}/notes/${id}/send`, 'POST', { to, after, by: 'person' }), id);
       const more = li.querySelector('.more'); if (more) more.onclick = () => { replying.add(id); draw(); root.querySelector(`li[data-id="${id}"] .reply`)?.focus(); };
       const re = li.querySelector('.reply');
       if (re) {
@@ -322,10 +425,10 @@
     const goNew = card.querySelector('.add .go');
     goNew.onclick = () => {
       if (!input.value.trim()) { input.focus(); return; }
-      sendMenu(goNew, async (to) => {
+      sendMenu(goNew, () => input.value.trim(), async (to, after) => {
         const t = input.value.trim(); if (!t) return;
         if (rec) { rec.onresult = null; rec.stop(); }
-        if (await tell(`/s/${sid}/notes`, 'POST', { text: t, by: 'person', to })) { draft = ''; draftSel = null; lastHtml = ''; draw(); }
+        if (await tell(`/s/${sid}/notes`, 'POST', { text: t, by: 'person', to, after })) { draft = ''; draftSel = null; lastHtml = ''; draw(); }
       });
     };
     card.querySelector('.add .mic').onclick = () => mic();

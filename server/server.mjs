@@ -12,9 +12,18 @@
 // POST   /s/:sid/notes/:id/send   { to, by }       -> note   that session starts working on it
 // POST   /s/:sid/notes/:id/answer { text }         -> note   the person answers; the session gets it again
 // POST   /s/:sid/notes/:id/state  { state, text }  -> note   the session's side: received, working, done, question, notdone
-// GET    /s/:sid/inbox                             -> notes sent to this session that it has not picked up yet
+//        "send" and a new note take { after: true }: it waits until the last unfinished note of that session is done
+// GET    /s/:sid/inbox?tokens=N&busy=1             -> notes sent to this session that it has not picked up yet (and how full it is)
+// GET    /s/:sid/sheet                             -> { of, name, text, at }   the session's sheet (a fork's: the one of the session it came from)
+// PUT    /s/:sid/sheet            { text }         -> the same   replaces it (kept as data/<sid>.sheet.md, the old ones in .sheets.jsonl)
+// POST   /s/:sid/sheet            { text }         -> the same   adds one line under "From the forks"
+// POST   /s/:sid/forks            { name, note | text } -> { id, name }   opens a fork: a new session that starts from the sheet; the note goes to it
+// DELETE /s/:sid/forks                             -> { ok }   closes this session, which is a fork
+// GET    /config                                   -> { forks, max }   forks need NOTES_FORK_CMD, see README
 // GET    /s/:sid/events?after=N                    -> { events: [{ n, at, kind, note, before }], last }
 //
+// POST   /s/:sid/status  { state, since, said, needs, until, local, limits, limitsAt }   what its mod says of the session
+// GET    /usage                                    -> { windows: [{ kind, percent, resetsAt, at }], used: { five_hour: [{ id, name, share }], seven_day } }
 // GET    /groups                                   -> [{ id, master, sessions: [{ id, name, online }] }]
 // PUT    /groups/:id              { master, sessions: [{ id, name }] }   (id "new" makes one) -> group
 // DELETE /groups/:id                               -> { ok }
@@ -23,15 +32,19 @@
 // POST   /page                    { version, ok, bad } -> { ok }   the extension's own check (extension/page.js)
 // PATCH  /sessions/:sid           { name }         -> { ok }   a session was renamed on claude.ai
 import { createServer } from 'node:http';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, existsSync, renameSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, existsSync, renameSync, statSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { usageOf } from './usage.mjs';
 
 const PORT = +(process.env.PORT || 8260);
 const HOST = process.env.HOST || '127.0.0.1';
 const DATA = resolve(process.env.DATA || join(import.meta.dirname, '..', 'data'));
 const TOKEN = process.env.NOTES_TOKEN || '';
 const HOSTS = (process.env.NOTES_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+const FORK_CMD = process.env.NOTES_FORK_CMD || '';
+const FORKS_MAX = +(process.env.NOTES_FORKS_MAX || 2);
 mkdirSync(DATA, { recursive: true });
 
 const now = () => new Date().toISOString();
@@ -55,6 +68,18 @@ const visible = (sid) => {
   return [...load(sid), ...[...mates].flatMap((m) => load(m).map((n) => ({ ...n, from: m }))), ...incoming(sid).filter((n) => !mates.has(n.from))]
     .sort((a, b) => a.at.localeCompare(b.at));
 };
+// a session does its notes one by one, in the order they were sent; one sent "after" another waits until that one is done
+const OPEN = ['sent', 'received', 'working', 'question'];
+const every = () => [...store.values()].flat();
+const queueOf = (to) => every().filter((n) => n.sent?.to === to && OPEN.includes(n.sent.state)).sort((a, b) => a.sent.at.localeCompare(b.sent.at));
+const held = (n) => { const b = n.sent.after && every().find((x) => x.id === n.sent.after); return !!b?.sent && b.sent.state !== 'done' && b.sent.to === n.sent.to; };
+const lastOpen = (to, but) => queueOf(to).filter((n) => n.id !== but).at(-1)?.id;
+// what the page shows of the queue: how many are before this one, and which one it waits for
+const inLine = (n) => {
+  if (!n.sent || !['sent', 'received'].includes(n.sent.state)) return n;
+  const q = queueOf(n.sent.to), i = q.findIndex((x) => x.id === n.id);
+  return { ...n, sent: { ...n.sent, before: q.slice(0, Math.max(0, i)).filter((x) => x.sent.state !== 'question').length, held: held(n) } };
+};
 const ownerOf = (sid, id) => { const n = visible(sid).find((x) => x.id === id); return n && (n.from || sid); };
 
 const events = (sid) => existsSync(file(sid, '.events.jsonl'))
@@ -72,10 +97,145 @@ const hears = (owner, note) => note.sent?.to || owner;
 const GROUPS = join(DATA, 'groups.index.json'); // the dots keep it apart from any session id
 let groups = readJson(GROUPS, []);
 const saveGroups = () => writeJson(GROUPS, groups);
-const seen = new Map(); // session id -> when its mod last asked for its inbox
-const online = (sid) => Date.now() - (seen.get(sid) || 0) < 20000;
-const withOnline = (g) => ({ ...g, sessions: g.sessions.map((s) => ({ ...s, online: online(s.id) })) });
+const seen = new Map(); // session id -> { at, tokens, busy }: when its mod last asked for its inbox, and what it said of itself
+const online = (sid) => Date.now() - (seen.get(sid)?.at || 0) < 20000;
+const withOnline = (g) => ({ ...g, sessions: g.sessions.map((s) => ({ ...s, online: online(s.id), tokens: seen.get(s.id)?.tokens || undefined, status: statusOf(s.id) })) });
+// what each session is doing, as its mod says; a question in a note waits for the person too
+const status = new Map();
+function statusOf(sid) {
+  const s = status.get(sid), q = every().find((n) => n.sent?.to === sid && n.sent.state === 'question');
+  if (!s && !q) return undefined;
+  const { state = 'idle', since, said, needs, until } = s || {};
+  return { state, since, said, needs: q ? 'an answer in note #' + q.id : needs, until };
+}
+
+// ---- the plan: how full its windows are (the newest reading of any session) and who used them
+const USAGE = join(DATA, 'usage.index.json'), used = usageOf(process.env.NOTES_RECORDS || undefined);
+const plan = { windows: {}, known: {}, ...readJson(USAGE, {}) }; // known: Claude Code's own id of a conversation -> { id, name }
+const LENGTH = { five_hour: 5 * 3600e3, seven_day: 7 * 86400e3 };
+async function statusRoute(req, res, sid) {
+  if (req.method !== 'POST') return send(res, 405, { error: 'method' });
+  const b = await body(req), line = (t) => clean(t).replace(/\s+/g, ' ').slice(0, 300) || undefined, num = (n) => (Number.isFinite(n) ? n : undefined);
+  status.set(sid, { state: ['working', 'stopped'].includes(b.state) ? b.state : 'idle', since: num(b.since), said: line(b.said), needs: line(b.needs), until: num(b.until) });
+  const before = JSON.stringify(plan);
+  for (const l of Array.isArray(b.limits) ? b.limits : []) {
+    if (!LENGTH[l?.kind] || !Number.isFinite(l.percentUsed) || !num(b.limitsAt) || plan.windows[l.kind]?.at >= b.limitsAt) continue;
+    plan.windows[l.kind] = { percent: l.percentUsed, resetsAt: Date.parse(l.resetsAt) || undefined, at: b.limitsAt };
+  }
+  if (/^[\w-]{8,64}$/.test(b.local || '')) { const m = member(sid); if (m) plan.known[b.local] = { id: sid, name: m.name }; }
+  if (JSON.stringify(plan) !== before) writeJson(USAGE, plan);
+  send(res, 200, { ok: true });
+}
+async function usageRoute(req, res) {
+  if (req.method !== 'GET') return send(res, 405, { error: 'method' });
+  // reading the records of a week takes a while the first time: what is known so far is the answer, and "reading" says so
+  if (Date.now() - used.at > 60_000) { const r = used.refresh(); await Promise.race([r, new Promise((ok) => setTimeout(ok, used.at ? 3000 : 200))]); }
+  const windows = [], by = {};
+  for (const [kind, w] of Object.entries(plan.windows)) {
+    const over = w.resetsAt && w.resetsAt < Date.now(); // a new window began, and nobody has said yet how full it is
+    windows.push({ kind, percent: over ? 0 : w.percent, resetsAt: over ? undefined : w.resetsAt, at: w.at });
+    by[kind] = used.since(over ? w.resetsAt : (w.resetsAt || Date.now()) - LENGTH[kind], Object.fromEntries(Object.entries(plan.known).map(([k, s]) => [k, { ...s, name: member(s.id)?.name || s.name }])));
+  }
+  send(res, 200, { windows, used: by, reading: !used.at || undefined });
+}
 const inGroups = (sid) => groups.some((g) => g.sessions.some((s) => s.id === sid));
+const member = (sid) => groups.flatMap((g) => g.sessions).find((s) => s.id === sid);
+
+// ---- sheets: the memory of a session, on one page. It outlives the conversation: the mod puts it back when one starts, after a
+// summary, and in every fork.
+const SHEET_MAX = 8000, NEWS = '## From the forks';
+const lastsFor = (sid) => member(sid)?.fork?.of || sid; // a fork has no sheet of its own
+const sheet = (sid) => {
+  const of = lastsFor(sid), f = file(of, '.sheet.md'), has = existsSync(f);
+  return { of, name: member(of)?.name, text: has ? readFileSync(f, 'utf8') : '', at: has ? statSync(f).mtime.toISOString() : null };
+};
+function writeSheet(sid, text) {
+  const old = sheet(sid), f = file(sid, '.sheet.md');
+  if (old.text) appendFileSync(file(sid, '.sheets.jsonl'), JSON.stringify({ at: old.at, text: old.text }) + '\n');
+  writeFileSync(f + '.tmp', text + '\n'); renameSync(f + '.tmp', f);
+}
+async function sheetRoute(req, res, sid) {
+  if (req.method === 'GET') return send(res, 200, sheet(sid));
+  // the size counts in every conversation that starts with it, so a long one is refused instead of cut
+  const text = String((await body(req)).text ?? '').replace(/\r/g, '').trim();
+  if (!text) return send(res, 400, { error: 'text' });
+  if (req.method === 'PUT') {
+    if (member(sid)?.fork) return send(res, 409, { error: 'the sheet belongs to the session this fork came from: add a line to it instead' });
+    if (text.length > SHEET_MAX) return send(res, 400, { error: `too long: ${text.length} characters, the most is ${SHEET_MAX}` });
+    writeSheet(sid, text);
+  } else if (req.method === 'POST') {
+    const of = lastsFor(sid), old = sheet(of).text.trim(), from = member(sid)?.name || sid;
+    const line = `- ${now().slice(0, 16).replace('T', ' ')} UTC, ${from}: ${text.replace(/\s*\n\s*/g, ' ').slice(0, 600)}`;
+    writeSheet(of, (old.includes(NEWS) ? old : (old ? old + '\n\n' : '') + NEWS) + '\n' + line);
+    if (of !== sid) news(of, `${from} added to your sheet: ${text.slice(0, 600)}`);
+  } else return send(res, 405, { error: 'method' });
+  send(res, 200, sheet(sid));
+}
+const news = (sid, text) => appendFileSync(file(sid, '.events.jsonl'), JSON.stringify({ n: events(sid).length + 1, at: now(), kind: 'news', note: { id: '', text } }) + '\n');
+
+// ---- forks: a session for one job, opened from a lasting one. It starts from that session's sheet, not from its conversation.
+// How a session is started belongs to the machine: NOTES_FORK_CMD does it. It is told what to do in FORK_ACTION (open, close),
+// FORK_OF, FORK_N, FORK_NAME and FORK_SESSION, and says "session_…" on a line of its own when open, or "error: why".
+const opener = (action, vars) => new Promise((ok, no) => {
+  const p = spawn(FORK_CMD, { shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, FORK_ACTION: action, ...vars } });
+  let out = '';
+  const timer = setTimeout(() => { p.kill(); no(new Error('it took too long')); }, 180000);
+  const end = (fn, v) => { clearTimeout(timer); p.stdout.destroy(); fn(v); };
+  // not the end of the output: what it starts may keep that open
+  p.stdout.on('data', (c) => { out += c; const m = out.match(/^(session_\w+)\s*$/m), e = out.match(/^error: (.+)$/m); if (e) end(no, new Error(e[1].trim())); else if (m && action === 'open') end(ok, m[1]); });
+  p.on('error', (e) => end(no, e));
+  p.on('exit', (code) => setTimeout(() => (action === 'close' && !code ? end(ok) : end(no, new Error('it did not start (code ' + code + ')'))), 300));
+});
+const dropMember = (sid) => { for (const g of groups) g.sessions = g.sessions.filter((s) => s.id !== sid); groups = groups.filter((g) => g.sessions.length > 1 && g.sessions.some((s) => s.id === g.master)); saveGroups(); };
+// every note sent to a session, wherever it was written: change(note) and save
+const eachSentTo = (sid, change) => { for (const [owner, notes] of [...store]) { const mine = notes.filter((n) => n.sent?.to === sid); if (mine.length) { mine.forEach(change); save(owner, notes); } } };
+const stopNote = (why) => (n) => { if (OPEN.includes(n.sent.state)) { n.sent.state = 'notdone'; n.sent.thread.push({ by: 'claude', text: why, at: now() }); } };
+async function forkRoute(req, res, sid) {
+  if (!FORK_CMD) return send(res, 501, { error: 'forks are not set up on this server (NOTES_FORK_CMD)' });
+  if (req.method === 'DELETE') {
+    if (!member(sid)?.fork) return send(res, 400, { error: 'this session is not a fork' });
+    try { await closeFork(sid); return send(res, 200, { ok: true }); } catch (e) { return send(res, 500, { error: e.message }); }
+  }
+  if (req.method !== 'POST') return send(res, 405, { error: 'method' });
+  const b = await body(req), of = lastsFor(sid), text = clean(b.text);
+  if (groups.flatMap((g) => g.sessions).filter((s) => s.fork).length >= FORKS_MAX) return send(res, 409, { error: `${FORKS_MAX} forks are open already, close one first` });
+  const owner = b.note && ownerOf(sid, b.note);
+  if (b.note && !owner) return send(res, 404, { error: 'no such note' });
+  let g = groups.find((x) => x.sessions.some((s) => s.id === of));
+  if (!g) { g = { id: newId(), master: of, sessions: [{ id: of, name: clean(b.name).slice(0, 200) || of }] }; groups.push(g); }
+  const taken = g.sessions.filter((s) => s.fork?.of === of).map((s) => s.fork.n);
+  let n = 1; while (taken.includes(n)) n++;
+  const fork = { id: 'opening-' + newId(), name: `${member(of).name} fork ${n}`, fork: { of, n }, opening: true };
+  g.sessions.splice(g.sessions.findIndex((s) => s.id === of) + 1 + taken.length, 0, fork); // beside the session it came from
+  saveGroups();
+  // the note waits in the fork's name until it is up
+  const sent = { to: fork.id, by: who(b.by), state: 'sent', at: now(), thread: [] };
+  if (owner) { const notes = load(owner), note = notes.find((x) => x.id === b.note); note.sent = { ...sent, thread: note.sent?.thread || [] }; save(owner, notes); }
+  else if (text) save(sid, [...load(sid), { id: newId(), text, at: now(), by: who(b.by), sent }]);
+  send(res, 200, { id: fork.id, name: fork.name });
+  const was = fork.id;
+  try {
+    const id = await opener('open', { FORK_OF: of, FORK_N: String(n), FORK_NAME: fork.name });
+    for (const x of groups) x.sessions = x.sessions.filter((s) => s === fork || s.id !== id);
+    fork.id = id; delete fork.opening; saveGroups();
+    eachSentTo(was, (x) => { x.sent.to = id; });
+  } catch (e) {
+    console.log(now(), 'fork not opened:', e.message);
+    eachSentTo(was, (x) => { x.sent.name = fork.name; stopNote('The fork did not open: ' + e.message)(x); });
+    dropMember(was);
+  }
+}
+async function closeFork(sid) {
+  const s = member(sid);
+  if (s.opening) throw new Error('it is still opening');
+  await opener('close', { FORK_OF: s.fork.of, FORK_N: String(s.fork.n), FORK_NAME: s.name, FORK_SESSION: sid });
+  eachSentTo(sid, (n) => { n.sent.name = s.name; stopNote('The fork was closed before it finished this.')(n); });
+  // what it pinned itself stays with the session it came from
+  const own = load(sid); if (own.length) { save(s.fork.of, [...load(s.fork.of), ...own]); save(sid, []); }
+  dropMember(sid);
+}
+// one that was opening when the server stopped is not known here any more
+for (const s of groups.flatMap((g) => g.sessions).filter((x) => x.opening)) { eachSentTo(s.id, stopNote('The notes server stopped while the fork was opening.')); dropMember(s.id); }
 
 // A sent note makes a session work, so no web page may reach this server: a browser puts the page's origin on such a request
 // (only the extension's own passes), and a page that points its own domain at this address is known by the Host it asks for.
@@ -98,7 +258,9 @@ async function groupRoutes(req, res, id) {
   if (req.method === 'PUT' && id) {
     const b = await body(req);
     const sessions = (Array.isArray(b.sessions) ? b.sessions : []).filter((s) => SID.test(s?.id || '')).slice(0, 50)
-      .map((s) => ({ id: s.id, name: clean(s.name).slice(0, 200) || s.id }));
+      .map((s) => ({ id: s.id, name: clean(s.name).slice(0, 200) || s.id, ...(({ fork, opening }) => ({ fork, opening }))(member(s.id) || {}) }));
+    // an open fork stays with the session it came from
+    for (const f of groups.find((g) => g.id === id)?.sessions.filter((s) => s.fork) || []) if (sessions.some((s) => s.id === f.fork.of) && !sessions.some((s) => s.id === f.id)) sessions.push(f);
     if (new Set(sessions.map((s) => s.id)).size !== sessions.length || sessions.length < 2) return send(res, 400, { error: 'a group is two or more sessions' });
     if (!sessions.some((s) => s.id === b.master)) return send(res, 400, { error: 'the master must be one of them' });
     const at = groups.findIndex((g) => g.id === id);
@@ -109,6 +271,7 @@ async function groupRoutes(req, res, id) {
     saveGroups();
     return send(res, 200, withOnline(g));
   }
+  if (req.method === 'DELETE' && id && groups.find((g) => g.id === id)?.sessions.some((s) => s.fork)) return send(res, 409, { error: 'close its forks first' });
   if (req.method === 'DELETE' && id) { groups = groups.filter((g) => g.id !== id); saveGroups(); return send(res, 200, { ok: true }); }
   send(res, 405, { error: 'method' });
 }
@@ -135,7 +298,7 @@ async function noteAction(req, res, owner, i, action) {
     if (!SID.test(b.to || '')) return send(res, 400, { error: 'to' });
     if (b.to !== owner && !inGroups(b.to)) return send(res, 400, { error: 'that session is in no group' });
     if (note.sent && note.sent.to !== b.to && note.sent.state !== 'done') log(note.sent.to, 'closed', note, 'person');
-    note.sent = { to: b.to, by: who(b.by), state: 'sent', at: now(), thread: note.sent?.thread || [] };
+    note.sent = { to: b.to, by: who(b.by), state: 'sent', at: now(), thread: note.sent?.thread || [], after: b.after ? lastOpen(b.to, note.id) : undefined };
   } else if (action === 'answer') {
     const text = clean(b.text);
     if (!note.sent || !text) return send(res, 400, { error: note.sent ? 'text' : 'this note was not sent' });
@@ -145,6 +308,8 @@ async function noteAction(req, res, owner, i, action) {
     const text = clean(b.text);
     if (text) note.sent.thread.push({ by: 'claude', text, at: now() });
     note.sent.state = b.state;
+    // the ones that waited for this one are not started, and say why
+    if (b.state === 'notdone') { save(owner, notes); const stop = (id) => { for (const n of queueOf(note.sent.to).filter((x) => x.sent.after === id && x.sent.state === 'sent')) { eachSentTo(note.sent.to, (x) => { if (x.id === n.id) stopNote(`Not started: it waited for #${id}, which was not done.`)(x); }); stop(n.id); } }; stop(note.id); }
   } else return send(res, 404, { error: 'not found' });
   save(owner, notes);
   send(res, 200, note);
@@ -159,6 +324,8 @@ createServer(async (req, res) => {
   if (url.pathname === '/health') return send(res, 200, { ok: true });
   if (s === 'groups') return groupRoutes(req, res, sid);
   if (s === 'page') return pageRoute(req, res);
+  if (s === 'usage') return usageRoute(req, res);
+  if (s === 'config') return send(res, 200, { forks: !!FORK_CMD, max: FORKS_MAX });
   if (s === 'sessions' && req.method === 'PATCH') {
     const name = clean((await body(req)).name).slice(0, 200);
     const mine = groups.flatMap((g) => g.sessions).filter((x) => x.id === sid);
@@ -171,17 +338,20 @@ createServer(async (req, res) => {
     return send(res, 200, { events: all.filter((e) => e.n > after), last: all.length });
   }
   if (what === 'inbox' && req.method === 'GET') {
-    seen.set(sid, Date.now());
-    return send(res, 200, [...load(sid).filter((n) => n.sent?.to === sid), ...incoming(sid)].filter((n) => ['sent', 'received'].includes(n.sent.state)));
+    seen.set(sid, { at: Date.now(), tokens: Math.round((+url.searchParams.get('tokens') || 0) / 1000) * 1000, busy: url.searchParams.get('busy') === '1' });
+    return send(res, 200, [...load(sid).filter((n) => n.sent?.to === sid), ...incoming(sid)].filter((n) => ['sent', 'received'].includes(n.sent.state) && !held(n)).sort((a, b) => a.sent.at.localeCompare(b.sent.at)));
   }
+  if (what === 'status') return statusRoute(req, res, sid);
+  if (what === 'sheet') return sheetRoute(req, res, sid);
+  if (what === 'forks') return forkRoute(req, res, sid);
   if (what !== 'notes') return send(res, 404, { error: 'not found' });
-  if (req.method === 'GET' && !id) return send(res, 200, visible(sid));
+  if (req.method === 'GET' && !id) return send(res, 200, visible(sid).map(inLine));
   if (req.method === 'POST' && !id) {
     const b = await body(req), text = clean(b.text);
     if (!text) return send(res, 400, { error: 'text' });
     if (b.to && b.to !== sid && !inGroups(b.to)) return send(res, 400, { error: 'that session is in no group' });
     const note = { id: newId(), text, at: now(), by: who(b.by) };
-    if (b.to) note.sent = { to: b.to, by: note.by, state: 'sent', at: note.at, thread: [] };
+    if (b.to) note.sent = { to: b.to, by: note.by, state: 'sent', at: note.at, thread: [], after: b.after ? lastOpen(b.to) : undefined };
     save(sid, [...load(sid), note]);
     if (!note.sent) log(sid, 'added', note, note.by);
     return send(res, 200, note);
@@ -199,7 +369,11 @@ createServer(async (req, res) => {
   if (req.method === 'DELETE') {
     const [gone] = notes.splice(i, 1);
     save(owner, notes); if (!['sent', 'done'].includes(gone.sent?.state)) log(hears(owner, gone), 'closed', gone, url.searchParams.get('by'));
-    return send(res, 200, { ok: true });
+    send(res, 200, { ok: true });
+    // the last note of a fork, done and closed by the person: the fork's job is over
+    const to = gone.sent?.to, fork = to && member(to)?.fork;
+    if (fork && FORK_CMD && gone.sent.state === 'done' && url.searchParams.get('by') !== 'claude' && !seen.get(to)?.busy && !every().some((n) => n.sent?.to === to)) closeFork(to).catch((e) => console.log(now(), 'fork not closed:', e.message));
+    return;
   }
   send(res, 405, { error: 'method' });
 }).listen(PORT, HOST, () => console.log(`claude-code-notes on http://${HOST}:${PORT}, data in ${DATA}`));
