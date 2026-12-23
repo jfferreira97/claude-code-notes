@@ -74,11 +74,11 @@ const OPEN = ['sent', 'received', 'working', 'question'];
 const every = () => [...store.values()].flat();
 const queueOf = (to) => every().filter((n) => n.sent?.to === to && OPEN.includes(n.sent.state)).sort((a, b) => a.sent.at.localeCompare(b.sent.at));
 const held = (n) => { const b = n.sent.after && every().find((x) => x.id === n.sent.after); return !!b?.sent && b.sent.state !== 'done'; };
-// the one before: the last unfinished note of the session it goes to, else the last one sent in the group; never one that waits for it
+// the one before: the last unfinished note that was sent, whichever session has it; never one that waits for this one
 const waitsFor = (n, id) => { for (let x = n, i = 0; x?.sent?.after && i < 50; i++) { if (x.sent.after === id) return true; const next = x.sent.after; x = every().find((y) => y.id === next); } return false; };
 const lastOpen = (sid, to, but) => {
   const free = (n) => n.id !== but && !(but && waitsFor(n, but));
-  return (queueOf(to).filter(free).at(-1) || visible(sid).filter((n) => OPEN.includes(n.sent?.state) && free(n)).sort((a, b) => a.sent.at.localeCompare(b.sent.at)).at(-1))?.id;
+  return [...new Set([...visible(sid), ...queueOf(to)])].filter((n) => OPEN.includes(n.sent?.state) && free(n)).sort((a, b) => a.sent.at.localeCompare(b.sent.at)).at(-1)?.id;
 };
 // what the page shows of the queue: how many are before this one, and which one it waits for
 const inLine = (n) => {

@@ -35,7 +35,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, opened }) => {
   const send = (text, to, after) => as(SID)('/notes', 'POST', { text, to, after, by: 'person' }), set = (sid, n, state, text, checked) => as(sid)(`/notes/${n.id}/state`, 'POST', { state, text, checked });
   const p1 = await send('the refunds', A), p2 = await send('answer the customer', B, true), p3 = await send('tell the others', A, true);
   ok(await ids(B) === '' && (await see(p2.id)).after === p1.id, 'a note can wait for the one another session has');
-  ok((await see(p3.id)).after === p1.id, 'and prefers the last one of the session it goes to');
+  ok((await see(p3.id)).after === p2.id, 'the one before is the last one sent, also when the session has another of its own');
   await set(A, p1, 'done', 'All 14.', 'compared with the list of the bank');
   ok(await ids(B) === p2.id && (await see(p1.id)).thread.at(-1).checked.startsWith('compared'), 'it goes when that is done; how it was checked is kept');
   await set(B, p2, 'working'); const p4 = await send('close the case', A, true);

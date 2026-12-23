@@ -38,14 +38,19 @@
     .head .t svg{transition:transform .14s ease}.shut .head .t svg{transform:rotate(-90deg)}
     @media (prefers-reduced-motion:reduce){.head .t svg{transition:none}}
     .ib{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;color:var(--fg2)}.ib:hover,.ib.on{background:var(--hover);color:var(--fg)}
-    ul{list-style:none;margin:0;padding:0 6px;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent;scrollbar-gutter:stable}
+    ul{position:relative;list-style:none;margin:0;padding:0 6px;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent;scrollbar-gutter:stable}
     .card:hover ul,ul:focus-within{scrollbar-color:var(--line) transparent}
     .float ul{max-height:46vh}.float.sized ul{max-height:none}.float.sized .empty{flex:1}.dock ul{padding:0 0 0 6px}
     li{--c:var(--y);position:relative;padding:7px 9px 7px 15px;border-radius:8px;background:color-mix(in srgb,var(--fg) 5%,transparent);border:1px solid var(--line);transition:background .12s}li:hover,li:focus-within{background:color-mix(in srgb,var(--fg) 8%,transparent)}li + li{margin-top:6px}
+    ul li.slid{background:color-mix(in srgb,var(--fg) 9%,var(--surface));box-shadow:0 6px 18px rgba(0,0,0,.28);z-index:1}
+    .under{--p:0;position:absolute;display:flex;align-items:center;padding:0 14px;border-radius:8px;overflow:hidden;font-size:12.5px;font-weight:500;font-variation-settings:var(--strong)}.under.send{--k:var(--accent)}.under.shut{--k:var(--bad);justify-content:flex-end}
+    .under::before{content:'';position:absolute;inset:0;background:var(--k);opacity:calc(.06 + .2*var(--p));transition:opacity .16s}.under.armed::before{opacity:.42}
+    .under .lb{position:relative;display:flex;align-items:center;gap:7px;opacity:calc(.25 + .75*var(--p));transform:scale(calc(.8 + .2*var(--p)))}.under.shut .lb{flex-direction:row-reverse}.under.armed .lb{animation:pop .3s cubic-bezier(.2,1.6,.4,1)}
+    @keyframes pop{0%{transform:scale(1)}45%{transform:scale(1.18)}100%{transform:scale(1)}}@media (prefers-reduced-motion:reduce){.under.armed .lb{animation:none}}
     li::before{content:'';position:absolute;left:5px;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--c)}
-    .txt{white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;padding-right:46px}
+    .txt{white-space:pre-wrap;overflow-wrap:anywhere;padding-right:46px}li{cursor:pointer;user-select:none}.txt[contenteditable],.sent .say,.reply{user-select:text}
     li:not(.full) .txt:not([contenteditable]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
-    .txt[contenteditable]{outline:1px solid var(--accent);outline-offset:4px;border-radius:4px;padding-right:0}
+    .txt[contenteditable]{cursor:text;outline:1px solid var(--accent);outline-offset:4px;border-radius:4px;padding-right:0}
     .meta{display:flex;gap:0 6px;font-size:11px;line-height:16px;color:var(--ph);margin-top:2px;white-space:nowrap;flex-wrap:wrap}
     .meta .nid{font-family:var(--mono);cursor:text;user-select:all;-webkit-user-select:all}.nid.ok{color:var(--good)}
     .to-s:hover{text-decoration:underline}.lnk{color:var(--fg2);font-size:12px}.lnk:hover{color:var(--fg);text-decoration:underline}.exp[hidden]{display:none}
@@ -55,7 +60,7 @@
     .sent{margin-top:6px;font-size:12.5px;line-height:17px}
     li.to-sent,li.to-received{--c:var(--fg2)}li.to-working{--c:var(--accent)}li.to-done{--c:var(--good)}li.to-question{--c:var(--warn)}li.to-notdone{--c:var(--bad)}
     .sent .st{font-size:12px;font-weight:500;font-variation-settings:var(--strong);color:var(--c)}
-    .sent .say{margin-top:3px;white-space:pre-wrap;overflow-wrap:anywhere}.sent .say.me,.sent .say.chk{color:var(--fg2)}
+    .sent .say{cursor:text;margin-top:3px;white-space:pre-wrap;overflow-wrap:anywhere}.sent .say.me,.sent .say.chk{color:var(--fg2)}
     .field{border:1px solid var(--line);border-radius:10px;background:var(--fill)}.field:focus-within{border-color:color-mix(in srgb,var(--fg) 30%,transparent)}
     textarea{all:unset;display:block;box-sizing:border-box;width:100%;padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent;cursor:text}
     textarea::placeholder{color:var(--ph)}.sent .field{margin-top:6px;border-radius:8px}.sent textarea{padding:4px 8px}
@@ -286,7 +291,7 @@
     }
     if (!changed && (editing || busy || typing)) return; // never redraw under the person's typing, dragging or resizing
     const dock = is === 'dock', shut = dock && !open;
-    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + n.sent.state : ''}"><div class="txt" title="Click to edit">${esc(n.text)}</div><button class="exp lnk" hidden>${full.has(n.id) ? 'Show less' : 'Show more'}</button>
+    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + n.sent.state : ''}"><div class="txt" title="Double-click to edit. Drag right to send, left to close">${esc(n.text)}</div><button class="exp lnk" hidden>${full.has(n.id) ? 'Show less' : 'Show more'}</button>
       <div class="meta"><span title="${esc(ccn.groupOf(sid) ? 'Written in ' + ccn.nameOf(n.from || sid) : '')}">${n.by === 'claude' ? 'Claude' : 'you'}</span><span>${when(n.at)}</span><span class="nid" title="Click to copy">#${n.id}</span>${ccn.groupOf(sid) && !n.sent ? '<span class="free">not assigned</span>' : ''}</div>${n.sent ? sentHtml(n) : ''}${asking === n.id
       ? `<div class="ask">${endsFork(n) ? 'Close it and its fork?' : 'Close?'} <button class="yes">Yes</button><button class="no">No</button></div>`
       : `<div class="acts"><button class="ib go" title="${n.sent ? 'Send again, or to another session' : 'Send to a session'}" aria-label="Send this note to a session">${PLANE}</button><button class="ib x" title="Close this note" aria-label="Close this note">${CROSS}</button></div>`}</li>`;
@@ -320,14 +325,15 @@
       exp.onclick = () => { if (!full.delete(id)) full.add(id); draw(); };
       const x = li.querySelector('.x'); if (x) x.onclick = () => { asking = id; draw(); };
       const no = li.querySelector('.no'); if (no) no.onclick = () => { asking = null; draw(); };
-      const yes = li.querySelector('.yes');
-      if (yes) yes.onclick = () => {
+      const yes = li.querySelector('.yes'), shutNote = () => {
         asking = null;
         const s = sid;
         const timer = setTimeout(async () => { closing.delete(id); await call(`/s/${s}/notes/${id}?by=person`, 'DELETE'); refresh(); }, UNDO_MS);
         closing.set(id, { note: n, timer }); draw();
       };
+      if (yes) yes.onclick = shutNote;
       const go = li.querySelector('.go'); if (go) go.onclick = () => sendMenu(go, () => n.text, (to, after) => tell(`/s/${sid}/notes/${id}/send`, 'POST', { to, after, by: 'person' }), id);
+      slide(li, n, shutNote, () => go?.click());
       // to the conversation that has the note, the way a click on it in the list goes there
       const to = li.querySelector('.to-s'); if (to) to.onclick = (e) => { e.stopPropagation(); const path = '/code/' + to.dataset.open, a = document.querySelector(`${ccn.page?.sidebar || 'body'} a[href="${path}"]`); if (a) a.click(); else location.href = path; };
       const more = li.querySelector('.more'); if (more) more.onclick = () => { replying.add(id); draw(); root.querySelector(`li[data-id="${id}"] .reply`)?.focus(); };
@@ -353,9 +359,8 @@
         document.getSelection().selectAllChildren(nid);   // selected too, so Ctrl+C works even where the clipboard API is refused
         navigator.clipboard?.writeText('#' + id).then(() => { nid.classList.add('ok'); setTimeout(() => nid.classList.remove('ok'), 700); }).catch(() => {});
       };
-      txt.onclick = () => {
+      txt.ondblclick = () => {
         if (editing) return;
-        const sel = document.getSelection(); if (sel && !sel.isCollapsed && txt.contains(sel.anchorNode)) return;   // selecting text to copy it is not a click to edit
         editing = id; exp.hidden = true; txt.textContent = n.text; txt.contentEditable = 'plaintext-only'; txt.focus();
         document.getSelection().selectAllChildren(txt); document.getSelection().collapseToEnd();
         const done = async (keep) => {
@@ -425,6 +430,50 @@
     const on = [['mousemove', (m) => (m.buttons & 1 ? move(m) : end(true, m))], ['mouseup', (m) => { if (!m.button) end(true, m); }],
       ['keydown', (k) => { if (k.key === 'Escape') { k.preventDefault(); k.stopImmediatePropagation(); end(false); } }]];
     for (const [t, f] of on) addEventListener(t, f, true);
+  }
+
+  // Hold a note and slide it: to the right it is sent (the sessions to choose from open), to the left it is closed (with the undo).
+  // Let go before it lights up, or press Escape, and it springs back. A double click edits the text; one click does nothing, so the
+  // two are never mistaken for each other.
+  const calm = matchMedia('(prefers-reduced-motion:reduce)');
+  const play = (el, frames, duration, easing = 'ease-out') => { const a = el.animate(frames, { duration: calm.matches ? 1 : duration, easing, fill: 'forwards' }); return a.finished.then(() => a, () => a); };
+  function slide(li, n, shutNote, send) {
+    li.ondragstart = (e) => { if (!e.target.closest?.(".say,[contenteditable]")) e.preventDefault(); }; // text that is selected would be carried off by the browser instead
+    li.onmousedown = (e) => {
+      if (e.button || editing || e.target.closest('button,textarea,[contenteditable],.say,.nid')) return; // an answer is there to be read and copied
+      const from = { x: e.clientX, y: e.clientY }; busy = true; // no redraw may take the note from under the hand
+      document.getSelection()?.removeAllRanges();
+      const off = () => { busy = false; removeEventListener('mousemove', wait, true); removeEventListener('mouseup', off, true); };
+      const wait = (m) => { const x = Math.abs(m.clientX - from.x), y = Math.abs(m.clientY - from.y); if (!(m.buttons & 1) || (y > 8 && y > x)) return off(); if (x > 5) { off(); lift(m); } };
+      addEventListener('mousemove', wait, true); addEventListener('mouseup', off, true);
+    };
+    const lift = (first) => {
+      closeTos();
+      const W = li.offsetWidth, H = li.offsetHeight, far = Math.min(96, W * .3), x0 = first.clientX, under = document.createElement('div'); let dx = 0;
+      for (const [k, v] of [['left', li.offsetLeft], ['top', li.offsetTop], ['width', W], ['height', H]]) under.style[k] = v + 'px';
+      li.parentNode.prepend(under); li.classList.add('slid');
+      const move = (m) => {
+        m.preventDefault(); const d = m.clientX - x0, a = Math.abs(d), side = d > 0 ? 'send' : 'shut';
+        dx = Math.sign(d) * (a < far ? a : Math.min(far + (a - far) * .4, W * .6)); // past the point it gets heavier
+        li.style.transform = `translateX(${dx}px) rotate(${(dx / W * 1.6).toFixed(2)}deg)`; under.style.setProperty('--p', Math.min(1, a / far).toFixed(3));
+        if (!under.classList.contains(side)) under.innerHTML = `<span class="lb">${d > 0 ? PLANE + 'Send' : CROSS + (endsFork(n) ? 'Close it and its fork' : 'Close')}</span>`;
+        under.className = `under ${side}${a >= far ? ' armed' : ''}`;
+      };
+      move(first);
+      track('grabbing', move, async (kept) => {
+        const go = kept && Math.abs(dx) >= far, at = li.style.transform || 'none'; busy = true; // no redraw until it has come to rest
+        if (go && dx < 0) {
+          await play(li, [{ transform: at }, { transform: `translateX(${-W - 24}px) rotate(-2deg)` }], 190, 'cubic-bezier(.4,0,1,1)');
+          li.style.boxSizing = 'border-box'; li.style.overflow = 'hidden'; // and the ones below move up
+          const flat = { height: '0px', paddingTop: '0px', paddingBottom: '0px', marginBottom: li.nextElementSibling ? '-6px' : '0px' };
+          await Promise.all([play(li, [{ height: H + 'px' }, flat], 190), play(under, [{ height: H + 'px', opacity: 1 }, { height: '0px', opacity: 0 }], 190)]);
+          busy = false; under.remove(); shutNote(); return;
+        }
+        li.style.transform = ''; play(under, [{ opacity: 1 }, { opacity: 0 }], 260);
+        const a = await play(li, [{ transform: at }, { transform: 'none' }], 300, 'cubic-bezier(.2,1.5,.4,1)'); // a small spring
+        a.cancel(); busy = false; under.remove(); li.classList.remove('slid'); if (go) send();
+      });
+    };
   }
 
   // the panels the notes can be dropped in now, and the box they would take there

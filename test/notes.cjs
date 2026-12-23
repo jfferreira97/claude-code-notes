@@ -8,7 +8,7 @@ require('./harness.cjs')(async ({ ctx, ok, as, SID }) => {
   await card.waitFor({ timeout: 10000 });
   ok(await card.getByText('in 2 days: decide on the VIP alerts').isVisible(), 'a note Claude added shows on the session page');
 
-  await card.locator('.txt').first().click();
+  await card.locator('.txt').first().dblclick();
   await page.keyboard.press('End'); await page.keyboard.type(' (or later)'); await page.keyboard.press('Enter');
   await page.waitForTimeout(800);
   ok((await api('/notes'))[0]?.text === 'in 2 days: decide on the VIP alerts (or later)', 'the person edits it in place');
@@ -106,7 +106,7 @@ require('./harness.cjs')(async ({ ctx, ok, as, SID }) => {
   const f = await card.boundingBox();
   ok(await at() === 'page' && f.x < 560 && f.x + f.width > 560 && Math.abs(f.y + 18 - 200) < 8, 'dropped on the page, they stay floating there');
   // what a tester broke
-  const t1 = card.locator(`li[data-id="${note.id}"] .txt`); await t1.click(); await page.keyboard.type(' ok');
+  const t1 = card.locator(`li[data-id="${note.id}"] .txt`); await t1.dblclick(); await page.keyboard.type(' ok');
   await grab(); await page.mouse.move(560, 420, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(500);
   ok(Math.abs((await card.boundingBox()).y + 18 - 420) < 8 && (await api('/notes')).some((n) => n.text.endsWith(' ok')), 'dragged while a note is being edited: it moves, and the edit is saved');
   await page.setViewportSize({ width: 700, height: 380 }); await page.waitForTimeout(200);
@@ -150,6 +150,24 @@ require('./harness.cjs')(async ({ ctx, ok, as, SID }) => {
   ok(!(await row.count()) && await card.locator('.undo').isVisible() && await onServer(), 'Yes hides it with an Undo, the server still has it');
   await card.locator('.undo button').click();
   ok(await row.isVisible() && await onServer(), 'Undo brings it back');
+  // ---- held and slid to a side
+  const slide = async (dx, dy = 0, { drop = true } = {}) => { const b = await row.locator('.txt').boundingBox(), x = b.x + b.width / 2, y = b.y + 8; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 5 }); await page.mouse.move(x + dx, y + dy, { steps: 5 }); if (drop) { await page.mouse.up(); await page.waitForTimeout(650); } };
+  const menuOpen = () => page.locator('#claude-code-notes-menu .menu').count(), still = async () => !(await card.locator('.under').count()) && await row.evaluate((el) => !el.style.transform && !el.className.includes('slid'));
+  await slide(130, 0, { drop: false }); ok(await card.locator('.under.send.armed').getByText('Send').isVisible(), 'held and moved to the right, a note shows Send under it');
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/slide-right.png' });
+  await page.mouse.up(); await page.waitForTimeout(650); ok(await menuOpen() === 1 && await still(), 'let go there, the sessions to send it to open'); await page.keyboard.press('Escape');
+  await slide(-130, 0, { drop: false }); ok(await card.locator('.under.shut.armed').getByText('Close').isVisible(), 'to the left it shows Close');
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/slide-left.png' });
+  await page.keyboard.press('Escape'); await page.waitForTimeout(650); await page.mouse.up(); ok(await still() && await row.isVisible() && !(await card.locator('.undo').count()), 'Escape puts it back');
+  const edits = () => row.locator('.txt[contenteditable]').count();
+  ok(await row.locator('.txt').evaluate((el) => getComputedStyle(el).cursor) === 'pointer', 'the pointer over a note is a hand');
+  await slide(-40); ok(!(await edits()), 'a slide that was not finished does not open the text');
+  await slide(-40); ok(await still() && !(await card.locator('.undo').count()) && !(await menuOpen()), 'a short slide does nothing');
+  await slide(-6, 60); ok(await still() && !(await card.locator('.undo').count()), 'nor does a drag up or down');
+  await row.locator('.txt').click(); await page.waitForTimeout(150); ok(!(await edits()), 'one click does nothing'); await row.locator('.txt').dblclick(); ok(await edits() === 1, 'a double click edits'); await slide(-130); ok(await row.locator('.txt[contenteditable]').count() === 1 && !(await card.locator('.undo').count()), 'and while it is edited a drag selects text'); await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+  { const sid = await page.evaluate(() => location.pathname.split('/').pop()), k = await api('/notes', 'POST', { text: 'a job', to: sid, by: 'claude' }), r = card.locator(`li[data-id="${k.id}"]`); await api(`/notes/${k.id}/state`, 'POST', { state: 'done', text: 'an answer to copy', checked: 'looked at it' }); await r.getByText('an answer to copy').waitFor(); ok(await r.getByText('Checked: looked at it').isVisible(), 'a done note says how it was checked');
+    const b = await r.locator('.say').first().boundingBox(); await page.mouse.move(b.x + 90, b.y + 8); await page.mouse.down(); await page.mouse.move(b.x + 4, b.y + 8, { steps: 8 }); await page.mouse.move(b.x - 60, b.y + 8, { steps: 8 }); ok(!(await card.locator('.under').count()), 'a drag over an answer selects it, the note stays'); await page.mouse.up(); await page.waitForTimeout(250); ok(await r.isVisible() && !(await card.locator('.undo').count()), 'and is not closed by it'); await api(`/notes/${k.id}?by=claude`, 'DELETE'); await r.waitFor({ state: 'detached' }); }
+  await slide(-130); ok(!(await row.count()) && await card.locator('.undo').isVisible() && await onServer(), 'slid to the left it is closed, with the Undo'); await card.locator('.undo button').click(); ok(await row.isVisible(), 'which brings it back');
   await row.locator('.x').click(); await row.locator('.yes').click();
   await page.waitForTimeout(7000);
   ok(!(await onServer()) && !(await card.locator('.undo').count()), 'the person closes a note (after the undo time)');
