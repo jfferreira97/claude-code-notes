@@ -34,9 +34,11 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 | sent, in the queue | the session has it, and starts when it finishes what it is doing |
 | working on it | it started |
 | needs your answer | it asked something: type the answer in the note |
-| done ✓ / not done | finished, with a line on what was done or why not |
+| done ✓ / not done | finished, with a line on what was done or why not. Under a done note, *Checked:* says how the session made sure of it, or that it could not |
 
-**Several notes to the same session** wait for each other: it does one, answers in that note, then takes the next. *Only after the one before is done* (offered when you send) ties two together: if the first is not done, the second is not started, and says why.
+**No note is left without an answer.** If a session stops while a note still says *working on it*, it is asked once, 5 minutes later, to answer in it. If it still says nothing, an hour later the note turns into a question for you.
+
+**Several notes to the same session** wait for each other: it does one, answers in that note, then takes the next. *Only after the one before is done* (offered when you send) ties two together, also when they go to different sessions: if the first is not done, or you close it unfinished, the second is not started, and says why. Answer in it to have it start anyway.
 
 **The line under a session's name:**
 

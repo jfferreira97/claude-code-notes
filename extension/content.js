@@ -55,7 +55,7 @@
     .sent{margin-top:6px;font-size:12.5px;line-height:17px}
     li.to-sent,li.to-received{--c:var(--fg2)}li.to-working{--c:var(--accent)}li.to-done{--c:var(--good)}li.to-question{--c:var(--warn)}li.to-notdone{--c:var(--bad)}
     .sent .st{font-size:12px;font-weight:500;font-variation-settings:var(--strong);color:var(--c)}
-    .sent .say{margin-top:3px;white-space:pre-wrap;overflow-wrap:anywhere}.sent .say.me{color:var(--fg2)}
+    .sent .say{margin-top:3px;white-space:pre-wrap;overflow-wrap:anywhere}.sent .say.me,.sent .say.chk{color:var(--fg2)}
     .field{border:1px solid var(--line);border-radius:10px;background:var(--fill)}.field:focus-within{border-color:color-mix(in srgb,var(--fg) 30%,transparent)}
     textarea{all:unset;display:block;box-sizing:border-box;width:100%;padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent;cursor:text}
     textarea::placeholder{color:var(--ph)}.sent .field{margin-top:6px;border-radius:8px}.sent textarea{padding:4px 8px}
@@ -80,7 +80,7 @@
     @media (prefers-reduced-motion:reduce){.card.pop{animation:none}.slot{transition:none}}
     .menu{position:fixed;z-index:2147483001;width:264px;max-height:50vh;overflow-y:auto;padding:5px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);scrollbar-width:thin;scrollbar-color:var(--line) transparent}
     .menu .h{padding:4px 8px 5px;font-size:12px;color:var(--fg2)}
-    .menu button{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border-radius:7px}.menu button:hover,.menu button:focus-visible{background:var(--hover);outline:none}
+    .menu button{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border-radius:7px}.menu button:hover,.menu button:focus-visible{background:var(--hover);outline:none}.menu button:disabled{opacity:.45;background:none}
     .menu .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.menu .r{font-size:11px;color:var(--ph);display:flex}
     .menu i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--good)}.menu .off i{background:none;box-shadow:inset 0 0 0 1.5px var(--ph)}.menu .thread{padding-left:22px}.menu .fk{padding-left:36px}
     .menu hr{border:0;border-top:1px solid var(--line);margin:5px 4px}.menu .ic{display:flex;color:var(--fg2);margin:0 -2px}.menu .big{padding:0 8px 6px 30px;font-size:11.5px;line-height:16px;color:var(--fg2)}
@@ -189,7 +189,7 @@
     const fork = ccn.groupOf(s.to)?.sessions.find((x) => x.id === s.to)?.fork; // a fork is called after its note: saying it again helps nobody
     const name = esc(fork ? 'fork of ' + ccn.nameOf(fork.of) : ccn.groupOf(s.to) ? ccn.nameOf(s.to) : s.name || ccn.nameOf(s.to));
     const where = !me || ccn.groupOf(sid) ? (me || !ccn.groupOf(s.to) ? '→ ' + name : `<button class="to-s" data-open="${s.to}" title="Open this conversation">→ ${name}</button>`) + ' · ' : ''; // the same words on the page of every session of the group
-    return `<div class="sent ${s.state}"><span class="st">${where}${esc(stateOf(n))}</span>${s.thread.map((t) => `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? '' : 'you: '}${esc(t.text)}</div>`).join('')}${ask
+    return `<div class="sent ${s.state}"><span class="st">${where}${esc(stateOf(n))}</span>${s.thread.map((t) => `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? '' : 'you: '}${esc(t.text)}</div>${t.checked ? `<div class="say chk"><b>Checked:</b> ${esc(t.checked)}</div>` : ''}`).join('')}${ask
       ? '<div class="field"><textarea class="reply" rows="1" maxlength="4000" placeholder="Answer, Enter sends"></textarea></div>'
       : ['done', 'notdone'].includes(s.state) ? '<div><button class="more lnk">Reply</button></div>' : ''}</div>`;
   }
@@ -202,7 +202,7 @@
     const m = tos.firstChild, r = btn.getBoundingClientRect(), h = m.offsetHeight;
     m.style.left = Math.max(8, Math.min(innerWidth - 248, r.right - 240)) + 'px';
     m.style.top = (r.bottom + 4 + h > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
-    m.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if ('check' in b.dataset) { b.setAttribute('aria-checked', b.getAttribute('aria-checked') !== 'true'); return; } const after = !!m.querySelector('[data-check][aria-checked=true]'); closeTos(); pick(b, after); };
+    m.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if ('check' in b.dataset) { const on = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', on); m.querySelectorAll('[data-fork]').forEach((f) => { f.disabled = on; f.title = on ? 'A fork starts right away' : ''; }); return; } const after = !!m.querySelector('[data-check][aria-checked=true]'); closeTos(); pick(b, after); };
     m.onkeydown = (e) => {
       const bs = [...m.querySelectorAll('button')], i = bs.indexOf(pop.activeElement);
       if (e.key === 'Escape') { closeTos(); btn.focus(); } else if (e.key === 'ArrowDown') bs[(i + 1) % bs.length].focus(); else if (e.key === 'ArrowUp') bs[(i - 1 + bs.length) % bs.length].focus(); else return;

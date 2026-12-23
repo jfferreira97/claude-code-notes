@@ -68,12 +68,18 @@ const visible = (sid) => {
   return [...load(sid), ...[...mates].flatMap((m) => load(m).map((n) => ({ ...n, from: m }))), ...incoming(sid).filter((n) => !mates.has(n.from))]
     .sort((a, b) => a.at.localeCompare(b.at));
 };
-// a session does its notes one by one, in the order they were sent; one sent "after" another waits until that one is done
+// a session does its notes one by one, in the order they were sent; one sent "after" another waits until that one is done, also when
+// another session has it
 const OPEN = ['sent', 'received', 'working', 'question'];
 const every = () => [...store.values()].flat();
 const queueOf = (to) => every().filter((n) => n.sent?.to === to && OPEN.includes(n.sent.state)).sort((a, b) => a.sent.at.localeCompare(b.sent.at));
-const held = (n) => { const b = n.sent.after && every().find((x) => x.id === n.sent.after); return !!b?.sent && b.sent.state !== 'done' && b.sent.to === n.sent.to; };
-const lastOpen = (to, but) => queueOf(to).filter((n) => n.id !== but).at(-1)?.id;
+const held = (n) => { const b = n.sent.after && every().find((x) => x.id === n.sent.after); return !!b?.sent && b.sent.state !== 'done'; };
+// the one before: the last unfinished note of the session it goes to, else the last one sent in the group; never one that waits for it
+const waitsFor = (n, id) => { for (let x = n, i = 0; x?.sent?.after && i < 50; i++) { if (x.sent.after === id) return true; const next = x.sent.after; x = every().find((y) => y.id === next); } return false; };
+const lastOpen = (sid, to, but) => {
+  const free = (n) => n.id !== but && !(but && waitsFor(n, but));
+  return (queueOf(to).filter(free).at(-1) || visible(sid).filter((n) => OPEN.includes(n.sent?.state) && free(n)).sort((a, b) => a.sent.at.localeCompare(b.sent.at)).at(-1))?.id;
+};
 // what the page shows of the queue: how many are before this one, and which one it waits for
 const inLine = (n) => {
   if (!n.sent || !['sent', 'received'].includes(n.sent.state)) return n;
@@ -189,7 +195,11 @@ const opener = (action, vars) => new Promise((ok, no) => {
 const dropMember = (sid) => { for (const g of groups) g.sessions = g.sessions.filter((s) => s.id !== sid); groups = groups.filter((g) => g.sessions.length > 1 && g.sessions.some((s) => s.id === g.master)); saveGroups(); };
 // every note sent to a session, wherever it was written: change(note) and save
 const eachSentTo = (sid, change) => { for (const [owner, notes] of [...store]) { const mine = notes.filter((n) => n.sent?.to === sid); if (mine.length) { mine.forEach(change); save(owner, notes); } } };
-const stopNote = (why) => (n) => { if (OPEN.includes(n.sent.state)) { n.sent.state = 'notdone'; n.sent.thread.push({ by: 'claude', text: why, at: now() }); } };
+const stopNote = (why) => (n) => { if (OPEN.includes(n.sent.state)) { n.sent.state = 'notdone'; n.sent.thread.push({ by: 'claude', text: why, at: now() }); stopWaiting(n.id); } };
+// the ones that waited for a note that was not done are not started, and say why
+function stopWaiting(id, why = 'which was not done') {
+  for (const [owner, notes] of [...store]) for (const n of notes.filter((x) => x.sent?.after === id && x.sent.state === 'sent')) { stopNote(`Not started: it waited for #${id}, ${why}.`)(n); save(owner, notes); }
+}
 // the first words of the note, as a name (it goes through a command line: letters, digits and plain punctuation only)
 const jobOf = (t) => clean(clean(t).split('\n')[0].replace(/[^\p{L}\p{N} .,_-]+/gu, ' ')).replace(/^[-. ]+/, '').replace(/^(.{0,38}\S)\s.*$/, (all, a) => (all.length > 40 ? a : all)).slice(0, 48);
 async function forkRoute(req, res, sid) {
@@ -318,18 +328,17 @@ async function noteAction(req, res, owner, i, action) {
     if (!SID.test(b.to || '')) return send(res, 400, { error: 'to' });
     if (b.to !== owner && !inGroups(b.to)) return send(res, 400, { error: 'that session is in no group' });
     if (note.sent && note.sent.to !== b.to && note.sent.state !== 'done') log(note.sent.to, 'closed', note, 'person');
-    note.sent = { to: b.to, by: who(b.by), state: 'sent', at: now(), thread: note.sent?.thread || [], after: b.after ? lastOpen(b.to, note.id) : undefined };
+    note.sent = { to: b.to, by: who(b.by), state: 'sent', at: now(), thread: note.sent?.thread || [], after: b.after ? lastOpen(owner, b.to, note.id) : undefined };
   } else if (action === 'answer') {
     const text = clean(b.text);
     if (!note.sent || !text) return send(res, 400, { error: note.sent ? 'text' : 'this note was not sent' });
-    note.sent.thread.push({ by: 'person', text, at: now() }); note.sent.state = 'sent';
+    note.sent.thread.push({ by: 'person', text, at: now() }); note.sent.state = 'sent'; note.sent.after = undefined; // an answer means: go on, whatever it waited for
   } else if (action === 'state') {
     if (!note.sent || !STATES.includes(b.state)) return send(res, 400, { error: 'state' });
     const text = clean(b.text);
-    if (text) note.sent.thread.push({ by: 'claude', text, at: now() });
+    if (text) note.sent.thread.push({ by: 'claude', text, checked: (b.state === 'done' && clean(b.checked)) || undefined, at: now() });
     note.sent.state = b.state;
-    // the ones that waited for this one are not started, and say why
-    if (b.state === 'notdone') { save(owner, notes); const stop = (id) => { for (const n of queueOf(note.sent.to).filter((x) => x.sent.after === id && x.sent.state === 'sent')) { eachSentTo(note.sent.to, (x) => { if (x.id === n.id) stopNote(`Not started: it waited for #${id}, which was not done.`)(x); }); stop(n.id); } }; stop(note.id); }
+    if (b.state === 'notdone') { save(owner, notes); stopWaiting(note.id); }
   } else return send(res, 404, { error: 'not found' });
   save(owner, notes);
   send(res, 200, note);
@@ -372,7 +381,7 @@ createServer(async (req, res) => {
     if (!text) return send(res, 400, { error: 'text' });
     if (b.to && b.to !== sid && !inGroups(b.to)) return send(res, 400, { error: 'that session is in no group' });
     const note = { id: newId(), text, at: now(), by: who(b.by) };
-    if (b.to) note.sent = { to: b.to, by: note.by, state: 'sent', at: note.at, thread: [], after: b.after ? lastOpen(b.to) : undefined };
+    if (b.to) note.sent = { to: b.to, by: note.by, state: 'sent', at: note.at, thread: [], after: b.after ? lastOpen(sid, b.to) : undefined };
     save(sid, [...load(sid), note]);
     if (!note.sent) log(sid, 'added', note, note.by);
     return send(res, 200, note);
@@ -391,6 +400,7 @@ createServer(async (req, res) => {
     const [gone] = notes.splice(i, 1);
     if (url.searchParams.get('by') !== 'claude' && OVER.includes(gone.sent?.state)) look(gone.sent.to); // its answer was read
     save(owner, notes); if (!['sent', 'done'].includes(gone.sent?.state)) log(hears(owner, gone), 'closed', gone, url.searchParams.get('by'));
+    if (OPEN.includes(gone.sent?.state)) stopWaiting(gone.id, 'which was closed before it was done');
     send(res, 200, { ok: true });
     // the last note of a fork, done and closed by the person: the fork's job is over
     const to = gone.sent?.to, fork = to && member(to)?.fork;

@@ -53,7 +53,7 @@ const group = async ($: EngineInterface) => {
   return ((await server($, '/groups')) as Group[]).find(g => g.sessions.some(s => s.id === me))
 }
 const sheet = async ($: EngineInterface) => (await api($, '/sheet')) as Sheet
-const setState = ($: EngineInterface, id: string, state: NoteState, text?: string) => api($, '/notes/' + id + '/state', 'POST', { state, text })
+const setState = ($: EngineInterface, id: string, state: NoteState, text?: string, checked?: string) => api($, '/notes/' + id + '/state', 'POST', { state, text, checked })
 
 // ---- notes sent to this session
 // Each becomes a prompt of its own, once the session is idle. The note's state on the server is what counts, so one sent while
@@ -86,10 +86,32 @@ async function pickUp($: EngineInterface) {
     void $.prompt.submit({
       text: `[sent note ${n.id}] ${sender} sent this session a sticky note to work on now${from && n.sent.by !== 'claude' ? ` (written on the page of "${from}")` : ''}:\n\n${n.text}` +
         (said ? `\n\nSo far on this note:\n${said}` : '') +
-        `\n\nDo it. When finished, answer in the note itself with the note tool, in the language of the note and in a line or two: action "done" (what was done), ` +
+        `\n\nDo it. When finished, answer in the note itself with the note tool, in the language of the note and in a line or two: action "done" (what was done, and in "checked" how you made sure of it), ` +
         `"notdone" (why not), or "question" (what you need to know; the answer comes back here as a new prompt). Note id: ${n.id}. The person reads the answer there.`,
     }).catch(() => { queued.delete(n.id) })
   }
+}
+
+// Every note gets an answer. A turn can end without one because the work goes on in the background, or because it was forgotten: a
+// while later the session is asked, once. If it then stays silent the note says so, and waits for the person like any question.
+const ANSWER_MS = 5 * 60_000
+const SILENT_MS = 60 * 60_000
+const REMIND = '[a note without an answer]'
+const reminded = new Set<string>()
+async function unanswered($: EngineInterface) {
+  const idle = Date.now() - Math.max(turnAt, loadedAt)
+  if (busy || keeping || tidying || squeezing || stopped || idle < ANSWER_MS || (await read($, cut))) return
+  const me = await sessionId($), n = (await list($)).find(x => x.sent?.to === me && x.sent.state === 'working')
+  if (!n || busy) return
+  if (reminded.has(n.id)) {
+    if (idle >= SILENT_MS) await setState($, n.id, 'question', '(It stopped an hour ago without saying whether this is done. Write here to have it go on.)')
+    return
+  }
+  reminded.add(n.id)
+  void $.prompt.submit({
+    text: `${REMIND} From the session-notes plugin, not from the person: note ${n.id} is still "working on it", and your turn ended without an answer in it:\n\n${n.text.slice(0, 500)}\n\n` +
+      'If that work is over, answer in the note now with the note tool: "done" (with "checked"), "notdone" or "question". If it goes on in the background, leave the note as it is, say so in one short line, and answer in it when that ends. Start nothing new for this.',
+  }).catch(() => { reminded.delete(n.id) })
 }
 
 // ---- the sheet follows the work, without anyone having to ask for it or to remember it
@@ -309,12 +331,13 @@ const NOTE_TOOL: Parameters<EngineInterface['tool']['register']>[0] = {
     'Sticky notes shown to the person on the session\'s claude.ai page until closed. The sessions of a group share them: "list" shows them all. Use them for what the person ' +
     'must not forget (a reminder for in 2-3 days, a decision waiting on them, an open item). action "add" (text), "edit" (id, text), ' +
     '"remove" (id, once it is done or no longer needed), "list". One short line each, in the person\'s language. The ones of this session are in the system prompt; change one written in another session only if the person asks. ' +
-    'For a note SENT to this session to work on: "done", "notdone" or "question" (id, text) puts your answer in the note; leave the note there, the person closes it. ' +
+    'For a note SENT to this session to work on: "done", "notdone" or "question" (id, text) puts your answer in the note; "done" also needs "checked". Leave the note there, the person closes it. ' +
     '"send" (to, and id or text) hands a note to another session of the group, which starts working on it; only for work the person wants done there.',
   isDeferred: false,
   inputSchema: {
     type: 'object',
     properties: { action: { type: 'string', enum: ['add', 'edit', 'remove', 'list', 'done', 'notdone', 'question', 'send'] }, id: { type: 'string' }, text: { type: 'string' },
+      checked: { type: 'string', description: 'done: how you made sure that it is right (what you ran, opened or compared, with the result), in a few words; or that you could not check it, and why' },
       to: { type: 'string', description: 'send: the name of the session, as the group lists it' } },
     required: ['action'],
     additionalProperties: false,
@@ -362,7 +385,7 @@ export const register: Register = on => {
     await $.command.register({ name: 'notes', description: 'Show this session\'s sticky notes' })
     await $.tool.register(NOTE_TOOL)
     await $.tool.register(SHEET_TOOL)
-    $.clock.every(POLL_MS, () => { relay($).catch(() => {}); letGo($).catch(() => {}); keepTool($).catch(() => {}).then(() => pickUp($)).catch(() => {}); if (++ticks % 2 === 0) tell($).then(() => goOn($)).catch(() => {}); if (ticks % 3 === 0) lookAround($).catch(() => {}) })
+    $.clock.every(POLL_MS, () => { relay($).catch(() => {}); letGo($).catch(() => {}); keepTool($).catch(() => {}).then(() => pickUp($)).catch(() => {}); if (++ticks % 2 === 0) tell($).then(() => goOn($)).catch(() => {}); if (ticks % 3 === 0) lookAround($).catch(() => {}); if (ticks % 5 === 0) unanswered($).catch(() => {}) })
     return next(e)
   })
 
@@ -397,12 +420,12 @@ export const register: Register = on => {
     await update($, cut, () => null) // whatever starts it, the session is at work again
     if (e.text.includes(TIDY)) tidying = { askedAt: tidying?.askedAt ?? Date.now(), workedAt: tidying?.workedAt, turnId: e.turnId } // it may have been asked before a restart
     else tidying = undefined // the person is back: not now
-    quietTurn = e.text.includes(TIDY) || e.text.includes(KEEP)
+    quietTurn = e.text.includes(TIDY) || e.text.includes(KEEP) || e.text.includes(REMIND)
     if (!quietTurn) await mark($, t => ({ ...t, turn: turnAt })).catch(() => {})
     const id = MARK.exec(e.text)?.[1]
     turnNote = id ? { turnId: e.turnId, id } : undefined
     if (stopped && !id && !quietTurn) { turnNote = { turnId: e.turnId, id: stopped.id }; stopped = undefined }
-    if (id) { queued.delete(id); await setState($, id, 'working').catch(() => {}) }
+    if (id) { queued.delete(id); reminded.delete(id); await setState($, id, 'working').catch(() => {}) }
     return r
   })
   on('turn.complete', async ($, e, next) => {
@@ -437,7 +460,7 @@ export const register: Register = on => {
 
   on('tool.run', { tool: 'mcp__session-notes__note' }, async ($, e) => {
     // the tool's arguments sit flat on the event, beside `tool`
-    const a = e as unknown as { action?: string; id?: string; text?: string; to?: string }
+    const a = e as unknown as { action?: string; id?: string; text?: string; to?: string; checked?: string }
     const text = String(a.text ?? '').trim()
     try {
       let msg = ''
@@ -452,7 +475,9 @@ export const register: Register = on => {
         await api($, '/notes/' + a.id + '?by=claude', 'DELETE'); msg = 'removed note ' + a.id
       } else if (a.action === 'done' || a.action === 'notdone' || a.action === 'question') {
         if (!a.id || !text) return { deny: 'id and text are required' }
-        await setState($, a.id, a.action, text); msg = 'answered in note ' + a.id
+        const checked = String(a.checked ?? '').trim()
+        if (a.action === 'done' && !checked) return { deny: 'say in "checked" how you made sure of it, or that you could not check it and why' }
+        await setState($, a.id, a.action, text, checked || undefined); msg = 'answered in note ' + a.id
       } else if (a.action === 'send') {
         const g = await group($), want = String(a.to ?? '').trim().toLowerCase(), me = await sessionId($)
         const to = g?.sessions.find(s => s.id !== me && (s.name.toLowerCase() === want || s.id === a.to))

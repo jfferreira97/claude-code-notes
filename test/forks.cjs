@@ -31,6 +31,26 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, opened }) => {
   ok(await ids(B) === n4.id, 'if it is done the next one goes');
   for (const n of [n1, n2, n3, n4]) await as(SID)('/notes/' + n.id + '?by=claude', 'DELETE');
 
+  // ---- and for the note of another session
+  const send = (text, to, after) => as(SID)('/notes', 'POST', { text, to, after, by: 'person' }), set = (sid, n, state, text, checked) => as(sid)(`/notes/${n.id}/state`, 'POST', { state, text, checked });
+  const p1 = await send('the refunds', A), p2 = await send('answer the customer', B, true), p3 = await send('tell the others', A, true);
+  ok(await ids(B) === '' && (await see(p2.id)).after === p1.id, 'a note can wait for the one another session has');
+  ok((await see(p3.id)).after === p1.id, 'and prefers the last one of the session it goes to');
+  await set(A, p1, 'done', 'All 14.', 'compared with the list of the bank');
+  ok(await ids(B) === p2.id && (await see(p1.id)).thread.at(-1).checked.startsWith('compared'), 'it goes when that is done; how it was checked is kept');
+  await set(B, p2, 'working'); const p4 = await send('close the case', A, true);
+  await as(SID)('/notes/' + p3.id + '?by=claude', 'DELETE'); await as(SID)(`/notes/${p4.id}/send`, 'POST', { to: A, after: true });
+  ok((await see(p4.id)).after === p2.id, 'without one of its own, the last one of the group');
+  const p5 = await send('and archive it', A, true);
+  await as(SID)('/notes/' + p2.id, 'DELETE');
+  const st4 = await see(p4.id), st5 = await see(p5.id);
+  ok(st4.state === 'notdone' && st4.thread.at(-1).text.includes('closed before it was done') && st5.state === 'notdone' && await ids(A) === '', 'closing an unfinished note does not let go of the ones that wait for it');
+  await as(SID)(`/notes/${p4.id}/answer`, 'POST', { text: 'Do it anyway' });
+  ok(await ids(A) === p4.id, 'an answer to one that was not started starts it');
+  await as(SID)(`/notes/${p5.id}/send`, 'POST', { to: B }); await as(SID)(`/notes/${p4.id}/send`, 'POST', { to: A, after: true });
+  const c5 = await see(p5.id), c4 = await see(p4.id); ok(!(c4.after === p5.id && c5.after === p4.id), 'two notes never wait for each other');
+  for (const n of [p1, p4, p5]) await as(SID)('/notes/' + n.id + '?by=claude', 'DELETE');
+
   // ---- a fork, from the page
   const page = await ctx.newPage();
   await page.goto('https://claude.ai/code/' + A);
