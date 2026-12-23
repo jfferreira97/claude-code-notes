@@ -12,7 +12,8 @@
 // POST   /s/:sid/notes/:id/send   { to, by }       -> note   that session starts working on it
 // POST   /s/:sid/notes/:id/answer { text }         -> note   the person answers; the session gets it again
 // POST   /s/:sid/notes/:id/state  { state, text }  -> note   the session's side: received, working, done, question, notdone
-//        "send" and a new note take { after: true }: it waits until the last unfinished note of that session is done
+//        "send" and a new note take { after: true }: it waits until the last unfinished note that was sent is done
+// PUT    /s/:sid/notes            { order: [id] }  -> { ok }   the person put the notes in this order (kept on each as `pos`)
 // GET    /s/:sid/inbox?tokens=N&busy=1             -> notes sent to this session that it has not picked up yet (and how full it is)
 // GET    /s/:sid/sheet                             -> { of, name, text, at }   the session's sheet (a fork's: the one of the session it came from)
 // PUT    /s/:sid/sheet            { text }         -> the same   replaces it (kept as data/<sid>.sheet.md, the old ones in .sheets.jsonl)
@@ -121,13 +122,14 @@ function statusOf(sid) {
   const { state = 'idle', since, said, needs, until } = status.get(sid) || {};
   const mine = every().filter((n) => n.sent?.to === sid), of = (s) => mine.find((n) => n.sent.state === s);
   const word = (n) => n?.sent.thread.findLast((t) => t.by === 'claude'), at = (n) => (OVER.includes(n.sent.state) ? Date.parse(word(n)?.at) || 0 : 0);
+  const job = (n) => { const [a, ...more] = (n?.text || '').split('\n'); return oneLine(more.length && a.trim() === member(sid)?.name ? more.join(' ') : n?.text || ''); }; // a fork is named after the first line: not said twice
   const ask = of('question'), queued = mine.filter((n) => ['sent', 'received'].includes(n.sent.state)).length;
-  const out = { state, since, needs, until, queued: queued || undefined, ask: ask && oneLine(word(ask)?.text || ask.text), on: state === 'working' ? oneLine(of('working')?.text) || said : undefined };
+  const out = { state, since, needs, until, queued: queued || undefined, ask: ask && oneLine(word(ask)?.text || ask.text), on: state === 'working' ? job(of('working')) || said : undefined };
   // done and not looked at yet: the note it was for says best what it was, else claude.ai's own words
   const ended = read.ended[sid], end = Math.max(ended?.at || 0, ...mine.map(at));
   if (state === 'idle' && end > (read.seen[sid] || read.from)) {
     const note = mine.find((n) => at(n) && end - at(n) < 120_000);
-    out.done = { at: end, text: note ? oneLine(note.text) : ended?.said, not: note?.sent.state === 'notdone' || undefined };
+    out.done = { at: end, text: note ? job(note) : ended?.said, not: note?.sent.state === 'notdone' || undefined };
   }
   return out;
 }
@@ -385,6 +387,13 @@ createServer(async (req, res) => {
     save(sid, [...load(sid), note]);
     if (!note.sent) log(sid, 'added', note, note.by);
     return send(res, 200, note);
+  }
+  if (req.method === 'PUT' && !id) {
+    const { order } = await body(req), here = new Set(visible(sid).map((n) => n.id));
+    if (!Array.isArray(order)) return send(res, 400, { error: 'order' });
+    const at = new Map(order.filter((x) => here.has(x)).map((x, i) => [x, i]));
+    for (const [o, list] of [...store]) if (list.some((n) => at.has(n.id))) save(o, list.map((n) => (at.has(n.id) ? { ...n, pos: at.get(n.id) } : n)));
+    return send(res, 200, { ok: true });
   }
   const owner = ownerOf(sid, id), notes = owner ? load(owner) : [], i = notes.findIndex((n) => n.id === id);
   if (i < 0) return send(res, 404, { error: 'no such note' });

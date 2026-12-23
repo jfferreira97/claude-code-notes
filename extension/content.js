@@ -46,6 +46,9 @@
     .under{--p:0;position:absolute;display:flex;align-items:center;padding:0 14px;border-radius:8px;overflow:hidden;font-size:12.5px;font-weight:500;font-variation-settings:var(--strong)}.under.send{--k:var(--accent)}.under.shut{--k:var(--bad);justify-content:flex-end}
     .under::before{content:'';position:absolute;inset:0;background:var(--k);opacity:calc(.06 + .2*var(--p));transition:opacity .16s}.under.armed::before{opacity:.42}
     .under .lb{position:relative;display:flex;align-items:center;gap:7px;opacity:calc(.25 + .75*var(--p));transform:scale(calc(.8 + .2*var(--p)))}.under.shut .lb{flex-direction:row-reverse}.under.armed .lb{animation:pop .3s cubic-bezier(.2,1.6,.4,1)}
+    .sorting li:not(.slid){transition:transform .18s ease-out}.ref{cursor:help;text-decoration:underline dotted;text-underline-offset:3px}
+    li{transition:background .12s,opacity .16s,box-shadow .16s}.dim li{opacity:.38}.dim li.asks{opacity:1}.dim li.lit{opacity:1;background:color-mix(in srgb,var(--c) 20%,var(--surface));box-shadow:0 0 0 1.5px var(--c),0 6px 20px rgba(0,0,0,.3);animation:nudge .34s cubic-bezier(.2,1.5,.4,1)}
+    @keyframes nudge{0%{transform:scale(1)}45%{transform:scale(1.025)}100%{transform:scale(1)}}@media (prefers-reduced-motion:reduce){.dim li.lit{animation:none}.sorting li:not(.slid){transition:none}}
     @keyframes pop{0%{transform:scale(1)}45%{transform:scale(1.18)}100%{transform:scale(1)}}@media (prefers-reduced-motion:reduce){.under.armed .lb{animation:none}}
     li::before{content:'';position:absolute;left:5px;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--c)}
     .txt{white-space:pre-wrap;overflow-wrap:anywhere;padding-right:46px}li{cursor:pointer;user-select:none}.txt[contenteditable],.sent .say,.reply{user-select:text}
@@ -142,7 +145,12 @@
   const closing = new Map(); // id -> { note, timer }: closed on the page, not yet on the server
   // what waits for the person first, then what they have to read, then what is under way, then their own list
   const TURN = { question: 0, done: 1, notdone: 1, working: 2, received: 3, sent: 3 };
-  const shown = () => notes.filter((n) => !closing.has(n.id)).sort((a, b) => (TURN[a.sent?.state] ?? 4) - (TURN[b.sent?.state] ?? 4));
+  // once the person has moved one, the order is theirs: a note that came later stands after the one it would have followed
+  const shown = () => {
+    const own = notes.filter((n) => !closing.has(n.id)).sort((a, b) => (TURN[a.sent?.state] ?? 4) - (TURN[b.sent?.state] ?? 4)), out = own.filter((n) => n.pos != null).sort((a, b) => a.pos - b.pos);
+    if (out.length) own.forEach((n, i) => { if (n.pos == null) out.splice(out.indexOf(own[i - 1]) + 1, 0, n); });
+    return out.length ? out : own;
+  };
   // dictation (Chrome's Web Speech API): words go into "Add a note…"; language toggles PT / EN
   let rec = null, recBase = '', micLang = 'pt-PT', finishEdit = null;
   chrome.storage.local.get(['pos', 'open', 'draftH', 'micLang', 'mode', 'dockH', 'railW'], (v) => { if (v.railW) railW = v.railW; if (['left', 'right', 'float'].includes(v.mode)) mode = v.mode; if (v.dockH) dockH = v.dockH; if (v.pos) pos = v.pos; if (v.open === false) open = false; if (v.draftH) draftH = v.draftH; if (v.micLang) micLang = v.micLang; draw(); });
@@ -194,19 +202,24 @@
     const fork = ccn.groupOf(s.to)?.sessions.find((x) => x.id === s.to)?.fork; // a fork is called after its note: saying it again helps nobody
     const name = esc(fork ? 'fork of ' + ccn.nameOf(fork.of) : ccn.groupOf(s.to) ? ccn.nameOf(s.to) : s.name || ccn.nameOf(s.to));
     const where = !me || ccn.groupOf(sid) ? (me || !ccn.groupOf(s.to) ? '→ ' + name : `<button class="to-s" data-open="${s.to}" title="Open this conversation">→ ${name}</button>`) + ' · ' : ''; // the same words on the page of every session of the group
-    return `<div class="sent ${s.state}"><span class="st">${where}${esc(stateOf(n))}</span>${s.thread.map((t) => `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? '' : 'you: '}${esc(t.text)}</div>${t.checked ? `<div class="say chk"><b>Checked:</b> ${esc(t.checked)}</div>` : ''}`).join('')}${ask
+    return `<div class="sent ${s.state}"><span class="st">${where}${s.held ? `<span class="ref" title="Shows the note it waits for">${esc(stateOf(n))}</span>` : esc(stateOf(n))}</span>${s.thread.map((t) => `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? '' : 'you: '}${esc(t.text)}</div>${t.checked ? `<div class="say chk"><b>Checked:</b> ${esc(t.checked)}</div>` : ''}`).join('')}${ask
       ? '<div class="field"><textarea class="reply" rows="1" maxlength="4000" placeholder="Answer, Enter sends"></textarea></div>'
       : ['done', 'notdone'].includes(s.state) ? '<div><button class="more lnk">Reply</button></div>' : ''}</div>`;
   }
   const closeTos = () => { tos.innerHTML = ''; root.querySelectorAll('.on').forEach((b) => { if (!b.classList.contains('mic')) b.classList.remove('on'); }); };
+  // below the button, or above it where there is no room, and never past the edge of the window, also when its text arrives later
+  function under(m, r) {
+    const put = () => { const h = m.offsetHeight, down = r.bottom + 4, up = r.top - h - 4; m.style.top = Math.max(8, down + h <= innerHeight - 8 ? down : up >= 8 ? up : innerHeight - h - 8) + 'px'; };
+    put(); new ResizeObserver(put).observe(m);
+  }
   // a small menu under one of our buttons; pick(button) runs with the row that was chosen
   function menu(btn, html, pick) {
     const again = btn.classList.contains('on'); closeTos(); if (again) return;
     btn.classList.add('on');
     tos.innerHTML = `<div class="menu to" role="menu">${html}</div>`;
-    const m = tos.firstChild, r = btn.getBoundingClientRect(), h = m.offsetHeight;
+    const m = tos.firstChild, r = btn.getBoundingClientRect();
     m.style.left = Math.max(8, Math.min(innerWidth - 248, r.right - 240)) + 'px';
-    m.style.top = (r.bottom + 4 + h > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+    under(m, r);
     m.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if ('check' in b.dataset) { const on = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', on); m.querySelectorAll('[data-fork]').forEach((f) => { f.disabled = on; f.title = on ? 'A fork starts right away' : ''; }); return; } const after = !!m.querySelector('[data-check][aria-checked=true]'); closeTos(); pick(b, after); };
     m.onkeydown = (e) => {
       const bs = [...m.querySelectorAll('button')], i = bs.indexOf(pop.activeElement);
@@ -234,9 +247,9 @@
     if (!btn.isConnected) btn = root.querySelector('.add .go') || btn; // redrawn meanwhile
     closeTos(); btn.classList.add('on');
     tos.innerHTML = `<div class="menu box" role="dialog">${html}</div>`;
-    const m = tos.firstChild, r = btn.getBoundingClientRect(), h = m.offsetHeight, w = m.offsetWidth;
+    const m = tos.firstChild, r = btn.getBoundingClientRect(), w = m.offsetWidth;
     m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
-    m.style.top = (r.bottom + 4 + h > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+    under(m, r);
     m.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); closeTos(); btn.focus(); } };
     const no = m.querySelector('.cancel'); if (no) no.onclick = () => closeTos();
     return m;
@@ -291,7 +304,7 @@
     }
     if (!changed && (editing || busy || typing)) return; // never redraw under the person's typing, dragging or resizing
     const dock = is === 'dock', shut = dock && !open;
-    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + n.sent.state : ''}"><div class="txt" title="Double-click to edit. Drag right to send, left to close">${esc(n.text)}</div><button class="exp lnk" hidden>${full.has(n.id) ? 'Show less' : 'Show more'}</button>
+    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + n.sent.state : ''}"><div class="txt" title="Double-click to edit. Drag right to send, left to close, up or down to move">${esc(n.text)}</div><button class="exp lnk" hidden>${full.has(n.id) ? 'Show less' : 'Show more'}</button>
       <div class="meta"><span title="${esc(ccn.groupOf(sid) ? 'Written in ' + ccn.nameOf(n.from || sid) : '')}">${n.by === 'claude' ? 'Claude' : 'you'}</span><span>${when(n.at)}</span><span class="nid" title="Click to copy">#${n.id}</span>${ccn.groupOf(sid) && !n.sent ? '<span class="free">not assigned</span>' : ''}</div>${n.sent ? sentHtml(n) : ''}${asking === n.id
       ? `<div class="ask">${endsFork(n) ? 'Close it and its fork?' : 'Close?'} <button class="yes">Yes</button><button class="no">No</button></div>`
       : `<div class="acts"><button class="ib go" title="${n.sent ? 'Send again, or to another session' : 'Send to a session'}" aria-label="Send this note to a session">${PLANE}</button><button class="ib x" title="Close this note" aria-label="Close this note">${CROSS}</button></div>`}</li>`;
@@ -352,6 +365,12 @@
           if (await tell(`/s/${sid}/notes/${id}/answer`, 'POST', { text: t })) { replies.delete(id); replying.delete(id); }
           lastHtml = ''; draw();
         };
+      }
+      // the note this one waits for stands out while the mouse is on those words
+      const ref = li.querySelector('.ref'), it = ref && [...card.querySelectorAll('li')].find((x) => x.dataset.id === n.sent.after);
+      if (it) {
+        ref.onmouseenter = () => { const ul = li.parentNode; ul.classList.add('dim'); li.classList.add('asks'); it.classList.add('lit'); if (it.offsetTop < ul.scrollTop || it.offsetTop + it.offsetHeight > ul.scrollTop + ul.clientHeight) it.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' }); };
+        ref.onmouseleave = () => { li.parentNode?.classList.remove('dim'); li.classList.remove('asks'); it.classList.remove('lit'); };
       }
       const nid = li.querySelector('.nid');
       if (nid) nid.onclick = (e) => {
@@ -433,7 +452,7 @@
   }
 
   // Hold a note and slide it: to the right it is sent (the sessions to choose from open), to the left it is closed (with the undo).
-  // Let go before it lights up, or press Escape, and it springs back. A double click edits the text; one click does nothing, so the
+  // Up or down it takes another place in the list. Let go before it lights up, or press Escape, and it springs back. A double click edits the text; one click does nothing, so the
   // two are never mistaken for each other.
   const calm = matchMedia('(prefers-reduced-motion:reduce)');
   const play = (el, frames, duration, easing = 'ease-out') => { const a = el.animate(frames, { duration: calm.matches ? 1 : duration, easing, fill: 'forwards' }); return a.finished.then(() => a, () => a); };
@@ -444,8 +463,31 @@
       const from = { x: e.clientX, y: e.clientY }; busy = true; // no redraw may take the note from under the hand
       document.getSelection()?.removeAllRanges();
       const off = () => { busy = false; removeEventListener('mousemove', wait, true); removeEventListener('mouseup', off, true); };
-      const wait = (m) => { const x = Math.abs(m.clientX - from.x), y = Math.abs(m.clientY - from.y); if (!(m.buttons & 1) || (y > 8 && y > x)) return off(); if (x > 5) { off(); lift(m); } };
+      const wait = (m) => { const x = Math.abs(m.clientX - from.x), y = Math.abs(m.clientY - from.y); if (!(m.buttons & 1)) return off(); if (y > 6 && y > x) { off(); move1(m); } else if (x > 5) { off(); lift(m); } };
       addEventListener('mousemove', wait, true); addEventListener('mouseup', off, true);
+    };
+    const move1 = (first) => {
+      const ul = li.parentNode, all = [...ul.querySelectorAll('li')]; if (all.length < 2) return;
+      closeTos();
+      const me = all.indexOf(li), H = li.offsetHeight + 6, mid = all.map((el) => el.offsetTop + el.offsetHeight / 2), y0 = first.clientY, s0 = ul.scrollTop; let to = me, last = first;
+      li.classList.add('slid'); ul.classList.add('sorting');
+      const move = (m) => {
+        m.preventDefault(); last = m; const top = all[0].offsetTop - li.offsetTop, end = all.at(-1).offsetTop + all.at(-1).offsetHeight - li.offsetTop - li.offsetHeight;
+        const dy = Math.max(top - 8, Math.min(end + 8, m.clientY - y0 + ul.scrollTop - s0)), c = mid[me] + dy;
+        li.style.transform = `translateY(${dy}px) scale(1.02)`; to = me;
+        // half over another one is enough to take its place
+        all.forEach((el, i) => { if (el === li) return; const up = i > me && c + li.offsetHeight / 2 > mid[i], down = i < me && c - li.offsetHeight / 2 < mid[i]; if (up) to = Math.max(to, i); if (down) to = Math.min(to, i); el.style.transform = up ? `translateY(${-H}px)` : down ? `translateY(${H}px)` : ''; });
+      };
+      move(first);
+      const roll = setInterval(() => { const r = ul.getBoundingClientRect(), d = last.clientY < r.top + 24 ? -9 : last.clientY > r.bottom - 24 ? 9 : 0, was = ul.scrollTop; if (d) { ul.scrollTop += d; if (ul.scrollTop !== was) move(last); } }, 16);
+      track('grabbing', move, async (kept) => {
+        clearInterval(roll); busy = true; if (!kept) { to = me; all.forEach((el) => { if (el !== li) el.style.transform = ''; }); }
+        const rest = to > me ? all[to].offsetTop + all[to].offsetHeight - li.offsetHeight - li.offsetTop : all[to].offsetTop - li.offsetTop;
+        await play(li, [{ transform: li.style.transform }, { transform: `translateY(${rest}px)` }], 180, 'cubic-bezier(.2,1.3,.4,1)');
+        busy = false; const ids = all.map((el) => el.dataset.id); ids.splice(to, 0, ...ids.splice(me, 1));
+        lastHtml = ''; if (to === me) return draw();
+        ids.forEach((id, i) => { const x = notes.find((y) => y.id === id); if (x) x.pos = i; }); draw(); tell(`/s/${sid}/notes`, 'PUT', { order: ids });
+      });
     };
     const lift = (first) => {
       closeTos();

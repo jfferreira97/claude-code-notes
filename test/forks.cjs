@@ -49,6 +49,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, opened }) => {
   ok(await ids(A) === p4.id, 'an answer to one that was not started starts it');
   await as(SID)(`/notes/${p5.id}/send`, 'POST', { to: B }); await as(SID)(`/notes/${p4.id}/send`, 'POST', { to: A, after: true });
   const c5 = await see(p5.id), c4 = await see(p4.id); ok(!(c4.after === p5.id && c5.after === p4.id), 'two notes never wait for each other');
+  { const was = (await as(SID)('/notes')).map((n) => n.id), want = [...was].reverse(); await raw(`/s/${B}/notes`, 'PUT', { order: [...want, 'nothere'] }); const got = await as(SID)('/notes'); ok(want.every((id, i) => got.find((n) => n.id === id).pos === i) && (await raw(`/s/${B}/notes`, 'PUT', {})).status === 400, 'the order the person gave the notes is kept, for the whole group'); }
   for (const n of [p1, p4, p5]) await as(SID)('/notes/' + n.id + '?by=claude', 'DELETE');
 
   // ---- a fork, from the page
@@ -66,6 +67,8 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, opened }) => {
   await pop.getByText('under Backend').waitFor();
   ok(/starts from the sheet, written just now/.test(await pop.innerText()) && !opened().length, 'it says what will open and from what, and opens nothing yet');
   if (shots) await page.screenshot({ path: path.join(shots, 'confirm.png') });
+  await pop.locator('.what').evaluate((el) => { el.textContent = 'More than it had when it opened. '.repeat(30); }); await page.waitForTimeout(150);
+  ok(await pop.evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }), 'the box stays inside the window when its text grows');
   await pop.locator('.cancel').click();
   ok(!opened().length && (await sessions()).length === 3 && await card.locator('.add textarea').inputValue() !== '', 'Cancel opens nothing and keeps the text');
   await card.locator('.add .go').click(); await pop.locator('[data-fork]').click(); await pop.locator('.do').click();

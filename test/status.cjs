@@ -34,14 +34,14 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, DATA }) => {
   await as(B)('/notes', 'POST', { text: 'pick a colour', to: B, by: 'person' }).then((n) => as(B)(`/notes/${n.id}/state`, 'POST', { state: 'question', text: 'Blue or green?' }));
   ok(await until(async () => await text(B) === 'Asks you · Blue or green?'), 'a question in a note is asked in the list, in its own words');
   // a note is what the line speaks of, and what is read is not said again
-  const job = await as(C)('/notes', 'POST', { text: 'Make the landing page load faster', to: C, by: 'person' }), next = await as(C)('/notes', 'POST', { text: 'later', to: C, by: 'person' });
+  const job = await as(C)('/notes', 'POST', { text: 'Website\nMake the landing page load faster', to: C, by: 'person' }), next = await as(C)('/notes', 'POST', { text: 'later', to: C, by: 'person' });
   await as(C)(`/notes/${job.id}/state`, 'POST', { state: 'working' }); await say(C, { state: 'working', since: Date.now(), said: 'reading files' });
-  ok(await until(async () => await text(C) === 'Working, 1 next · Make the landing page load faster'), 'at work it says on which note, and how many wait: ' + await text(C));
+  ok(await until(async () => await text(C) === 'Working, 1 next · Make the landing page load faster'), 'at work it says on which note, without the name of the session again, and how many wait: ' + await text(C));
   await as(C)(`/notes/${job.id}/state`, 'POST', { state: 'done', text: 'It loads in half the time.' }); await as(C)('/notes/' + next.id + '?by=claude', 'DELETE'); await say(C, { state: 'idle', since: Date.now(), said: 'replied to the note' });
   ok(await until(async () => await text(C) === 'Done · Make the landing page load faster'), 'done, it names the note until it was read: ' + await text(C));
   if (shots) await page.screenshot({ path: path.join(shots, 'status.png') });
   const card = page.locator('#claude-code-notes .card'); const order = async () => (await card.locator('li').allInnerTexts()).map((t) => t.split('\n')[0]).join('|');
-  ok(await until(async () => /^pick a colour\|Make the landing/.test(await order())), 'the notes: what waits for the person first, then what is to be read');
+  ok(await until(async () => /^pick a colour\|Website/.test(await order())), 'the notes: what waits for the person first, then what is to be read');
   await card.locator(`li[data-id="${job.id}"] .to-s`).click();
   ok(await until(() => new URL(page.url()).pathname === '/code/' + C), 'a note leads to its conversation');
   ok(await until(async () => await text(C) === null && (await box(C)).height === 32), 'and there it counts as read: only the name is left');
