@@ -5,10 +5,9 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 - **Notes.** Claude pins what must not be forgotten; you add your own, by typing or by voice. They stay on the session's page until closed.
 - **Groups.** Pick the sessions that go together, in claude.ai's own session list, and say which one is the master. Its threads sit under it, like a tree. Pin or move the master and its threads go along. Point at the symbol of a session to read what it means.
 - **Send a note.** Hand a note to any session of the group. It starts working on it, and its answer comes back into the same note: done, not done, or a question you answer right there.
-- **Sheets.** Each session keeps one page about its work: what is wanted, what was decided, what is open. A new or compacted conversation starts from it, so a long one can be let go.
-- **Status.** Under each session's name in the list: what it is doing, what it needs from you, or what it finished.
-- **Usage.** How full the plan's 5 hours and week are, and which session or program used them.
-- **Forks.** Open a second conversation beside a session, for one job. It starts from the sheet, not from the whole conversation.
+- **Sheets.** Each session keeps one page about its work: what is wanted, what was decided, what is open. A new or compacted conversation starts from it, so a long one can be let go. It is Claude's memory, kept out of your way.
+- **Status.** Under a session's name in the list, only when there is something to know: it asks you something, it finished and you have not looked yet, or what it is working on. Nothing there means nothing for you.
+- **Forks.** A second conversation beside a session, for one job: from claude.ai's own menu, or by sending a note to a new one. It sits under the session it came from.
 
 ![a group in the sidebar, and a note one of its sessions finished](docs/screenshot.png)
 
@@ -26,7 +25,7 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 
 ![choosing the sessions of a group](docs/grouping.png)
 
-**Shared notes.** The sessions of a group show the same notes. Each note says which session has it, or that it is not assigned yet.
+**Shared notes.** The sessions of a group show the same notes, in this order: what needs your answer, what is done, what is under way, and the ones nobody has yet. Each says which session has it; click that name to open its conversation.
 
 **Send a note.** The paper plane, on a note or beside the text box, lists the sessions of the group. A filled dot means the session is online; one that is offline gets the note when it is back.
 
@@ -39,29 +38,37 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 
 **Several notes to the same session** wait for each other: it does one, answers in that note, then takes the next. *Only after the one before is done* (offered when you send) ties two together: if the first is not done, the second is not started, and says why.
 
-**What each session is doing** comes from the summary claude.ai itself writes of a session, so it costs nothing. *Needs you*, in amber, is what waits for the person: a decision, or a question in a note.
+**The line under a session's name:**
 
-**Usage.** The percentage in the notes' heading is the window that stops the work first; it turns amber at 80 and red at 95. A click shows both windows and who used them: each session with its agents, and every other program on this machine that uses Claude Code. The shares are read from the records Claude Code keeps in `~/.claude/projects` (token counts only, nothing leaves the server) and weighed by list price, so they are an estimate. Other computers on the same plan count in the percentage, not in the list.
+| In the list | Means |
+|---|---|
+| Asks you · …, Needs you · … (amber) | it waits for you: a question in a note, or a decision |
+| Done 12 min · … (bold) | it finished, and you have not opened it since. Opening it, here or on another device, or closing the note, takes the line away |
+| Working 4 min, 2 next · … | the note it is on, and how many wait behind it |
+| Out of usage, back 02:03 | it goes on by itself then |
+| nothing | nothing for you |
+
+The words are the note's own, or, for work without a note, the summary claude.ai writes of a session, so they cost nothing. Rows never change places. A folded group says the most urgent of its threads.
 
 **When the usage runs out in the middle of something,** the session says so, and goes on by itself when it is back.
 
-**The sheet.** The page button in the notes' heading shows it. The session writes it with its `sheet` tool, up to 8,000 characters; earlier versions are kept in `data/`. The first line, what the session looks after and is on now, is all the other sessions see of it. A session that has a sheet, a long conversation (150,000 tokens) and nothing to do for 20 minutes brings the sheet up to date and compacts itself: it goes on from a summary and the sheet. The page button says when that will be, has *Compact now* for doing it at once, and the list says what came of it. One without a sheet is left alone until you press the button.
+**The sheet.** The session writes it with its `sheet` tool, up to 8,000 characters, in `data/<session>.sheet.md`; earlier versions are kept beside it. The first line, what the session looks after and is on now, is all the other sessions see of it. A session that has a sheet, a long conversation (150,000 tokens) and nothing to do for 20 minutes brings the sheet up to date and compacts itself: it goes on from a summary and the sheet. One without a sheet is left alone.
 
-**Forks.** The branch button opens one, after showing you what it will open and what it starts from. A long note offers it too. Only you open forks, never a session. A fork gets notes like any other session, adds what it learned to the sheet it came from, and closes when you close its last finished note; its conversation then goes to claude.ai's archive. It works on the same files as the session, not on a copy. Two at a time (`NOTES_FORKS_MAX`).
+**Forks.** Use *Fork* in claude.ai's own menu, on any device: it has the whole conversation, and is started by itself within about 15 seconds. Or send a note *In a new fork…*: it starts from the sheet, which is lighter, and is named after the note; a long note offers it first. Only you open forks, never a session. A fork works on the same files as its session, not on a copy. It closes when you delete or archive its conversation, or close its last finished note. Two at a time (`NOTES_FORKS_MAX`).
 
 A note you only pin starts nothing: Claude sees it in its context the next time you talk.
 Notes written in, or sent to, another session stay out of a session's context; Claude can still list them.
 
 ### Setting up forks
 
-How a session is started depends on your machine, so the server runs a command of yours: `NOTES_FORK_CMD`. Without it the button is not shown. It gets these variables:
+How a session is started depends on your machine, so the server runs a command of yours: `NOTES_FORK_CMD`. Without it there are no forks. It gets these variables:
 
 | | |
 |---|---|
 | `FORK_ACTION` | `open` or `close` |
 | `FORK_OF` | the session it is a fork of (`session_…`) |
 | `FORK_N`, `FORK_NAME` | its number, and the name to give it |
-| `FORK_SESSION` | on `close`, the fork's own session |
+| `FORK_SESSION` | on `close`, the fork's own session; on `open`, only for one made from claude.ai's menu: it exists already, so start it (`claude remote-control --session-id …`) instead of making one |
 
 On `open` it starts a Claude Code session with the mod, reachable from claude.ai, and prints its id (`session_…`) on a line; or `error: why`, which is shown to you.
 

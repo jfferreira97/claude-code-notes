@@ -123,7 +123,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SERVER, SID }) => {
   await page.screenshot({ path: path.join(shots, 'light.png') });
   await page.goto('https://claude.ai/code/' + A); await page.evaluate((s) => { sessions = s; render(); }, seed);
   await card.getByText('→ Backend API · done ✓').waitFor({ timeout: 6000 });
-  ok(await card.locator('li').count() === 2 && await card.locator('li').first().getByText('not assigned').isVisible(), 'its page shows the notes of the whole group: who has each one, and which nobody has');
+  ok(await card.locator('li').count() === 2 && await card.locator('li').last().getByText('not assigned').isVisible(), 'its page shows the notes of the whole group: who has each one, and last the ones nobody has');
   await as(A)('/notes/' + (await as(A)('/notes'))[0].id, 'PATCH', { text: 'In 3 days: check how the new checkout did', by: 'person' });
   ok((await as(SID)('/notes'))[0].text.startsWith('In 3 days') && (await as(SID)('/notes')).map((x) => x.id).join() === (await as(B)('/notes')).map((x) => x.id).join() && !(await as(C)('/notes')).length, 'changed in one, changed in all; a session outside the group sees none');
 

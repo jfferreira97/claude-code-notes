@@ -36,10 +36,6 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, opened }) => {
   await page.goto('https://claude.ai/code/' + A);
   await page.evaluate((x) => { sessions = x; render(); }, [{ id: SID, name: 'Shop (master)' }, { id: A, name: 'Backend' }, { id: B, name: 'Mobile app' }]);
   const card = page.locator('#claude-code-notes .card'), pop = page.locator('#claude-code-notes-menu .menu'); await card.waitFor();
-  await card.locator('.sheets').click();
-  ok(/never lose an order/.test(await pop.locator('.sheet').innerText()), 'the sheet can be read on the page');
-  if (shots) await page.screenshot({ path: path.join(shots, 'sheet.png') });
-  await card.locator('.sheets').click();
   await card.locator('.add textarea').fill('Rename a button'); await card.locator('.add .go').click();
   ok(await pop.locator('button').last().getAttribute('data-fork') === '1' && !await pop.locator('.big').count(), 'a short note can go to a fork, last in the list');
   await page.keyboard.press('Escape');
@@ -47,7 +43,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, opened }) => {
   ok(await pop.locator('button').first().getAttribute('data-fork') === '1' && await pop.locator('.big').isVisible(), 'for a long one the fork is suggested first');
   if (shots) await page.screenshot({ path: path.join(shots, 'suggest.png') });
   await pop.locator('[data-fork]').click();
-  await pop.getByText('Backend fork 1').waitFor();
+  await pop.getByText('under Backend').waitFor();
   ok(/starts from the sheet, written just now/.test(await pop.innerText()) && !opened().length, 'it says what will open and from what, and opens nothing yet');
   if (shots) await page.screenshot({ path: path.join(shots, 'confirm.png') });
   await pop.locator('.cancel').click();
@@ -56,27 +52,32 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, opened }) => {
   await card.getByText('opening the fork…').waitFor();
   ok(true, 'the note says the fork is opening');
   ok(await until(async () => (await sessions()).some((x) => x.id === F1 && x.fork.of === A && !x.opening)), 'the fork joins the group');
-  ok(opened()[0] === `open|${A}|1|Backend fork 1|` && (await sessions()).map((x) => x.id).join() === [SID, A, F1, B].join(), 'beside the session it came from');
+  ok(opened()[0] === `open|${A}|1|Move the whole checkout to the new|` && (await sessions()).map((x) => x.id).join() === [SID, A, F1, B].join(), 'beside the session it came from');
   const [job] = await as(F1)('/inbox');
   ok(job?.text.startsWith('Move the whole checkout'), 'and has the note in its inbox');
   ok((await as(F1)('/sheet')).text === s.text, 'it reads the sheet of the session it came from');
   ok((await raw(`/s/${F1}/sheet`, 'PUT', { text: 'mine' })).status === 409, 'it cannot replace that sheet');
   await as(F1)('/sheet', 'POST', { text: 'The checkout uses the new payment service.' });
-  ok(/## From the forks\n- .*Backend fork 1: The checkout uses/.test((await as(A)('/sheet')).text) && (await as(A)('/events?after=0')).events.some((e) => e.kind === 'news'), 'but adds a line to it, and the session hears of it');
+  ok(/## From the forks\n- .*Move the whole checkout to the new: The checkout uses/.test((await as(A)('/sheet')).text) && (await as(A)('/events?after=0')).events.some((e) => e.kind === 'news'), 'but adds a line to it, and the session hears of it');
 
-  await page.evaluate((x) => { sessions.splice(2, 0, x); render(); }, { id: F1, name: 'Backend fork 1' }); await page.waitForTimeout(5300);
+  await page.evaluate((x) => { sessions.splice(2, 0, x); render(); }, { id: F1, name: 'Move the whole checkout to the new', inset: 33 }); await page.waitForTimeout(5300);
   const x = async (id) => (await page.locator(`[data-row-key="code:${id}"] a > *`).first().boundingBox()).x;
   ok(await x(F1) > await x(A) && await x(A) > await x(SID), 'in the list it sits one step under its session');
+  const F2 = 'session_e2eFork2', left = async (id) => Math.round(await x(id) - await x(A));
+  ok(await left(F1) === 20, 'by our own step, also where the page sets it in by itself: ' + await left(F1));
   if (shots) await page.screenshot({ path: path.join(shots, 'tree.png') });
   const [g] = await json(raw('/groups'));
   await raw('/groups/' + g.id, 'PUT', { master: SID, sessions: [{ id: SID, name: 'Shop (master)' }, { id: B, name: 'Mobile app' }, { id: A, name: 'Backend' }] });
   ok((await sessions()).find((y) => y.id === F1)?.fork?.n === 1 && (await raw('/groups/' + g.id, 'DELETE')).status === 409, 'editing the group keeps the fork, and the group cannot go while one is open');
 
   // a second one takes the next number, a third is refused
-  await card.locator('.fork').click(); await pop.locator('[data-new]').click(); await pop.getByText('Backend fork 2').waitFor(); await pop.locator('.do').click();
-  ok(await until(async () => (await sessions()).some((y) => y.id === 'session_e2eFork2')), 'a fork can be opened without a note, with the next number');
-  await page.waitForTimeout(500);
-  await card.locator('.fork').click(); await pop.locator('[data-new]').click(); await pop.locator('.do').click(); await pop.locator('.bad').waitFor();
+  await as(A)('/forks', 'POST', { name: 'Backend' });
+  ok(await until(async () => (await sessions()).some((y) => y.id === F2 && y.name === 'Backend fork 2')), 'one without a note is called after its session, with the next number');
+  await page.evaluate((x) => { sessions.push(x); render(); }, { id: F2, name: 'Backend fork 2' }); await page.waitForTimeout(5300);
+  const top = async (id) => (await page.locator(`[data-row-key="code:${id}"]`).first().boundingBox()).y, [ya, y1, y2] = [await top(A), await top(F1), await top(F2)];
+  ok(ya < y1 && y1 < y2 && y2 - ya < 90 && await left(F2) === 20, 'two forks sit side by side under it, wherever the page lists them');
+  if (shots) await page.screenshot({ path: path.join(shots, 'tree.png') });
+  await card.locator('.add textarea').fill('A third job'); await card.locator('.add .go').click(); await pop.locator('[data-fork]').click(); await pop.locator('.do').click(); await pop.locator('.bad').waitFor();
   ok(/2 forks are open already/.test(await pop.locator('.bad').innerText()), 'no more than the machine takes, and it says so');
   await pop.locator('.cancel').click();
 
@@ -86,10 +87,18 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, opened }) => {
   await li.locator('.x').click();
   ok(await li.getByText('Close it and its fork?').isVisible(), 'closing its last note says the fork closes too');
   await li.locator('.yes').click();
-  ok(await until(async () => !(await sessions()).some((y) => y.id === F1), 12000) && opened().includes(`close|${A}|1|Backend fork 1|${F1}`), 'and it does');
-  await page.waitForTimeout(5300); // the page asks for the groups every 5 s
-  await card.locator('.fork').click(); await pop.locator('[data-close]').click(); await pop.locator('.do').click();
-  ok(await until(async () => (await sessions()).length === 3), 'a fork can be closed by hand');
+  ok(await until(async () => !(await sessions()).some((y) => y.id === F1), 12000) && opened().includes(`close|${A}|1|Move the whole checkout to the new|${F1}`), 'and it does');
+  // the person deletes the conversation of the other on claude.ai: its session's mod is asked about it, and closes it
+  ok((await as(A)('/status', 'POST', { state: 'idle' })).forks.includes(F2), 'the mod is told which forks are not running');
+  await raw(`/s/${F2}/forks`, 'DELETE'); ok((await sessions()).length === 3, 'and one that is gone from claude.ai is closed');
+
+  // one made from claude.ai's own menu: started by itself, under the session it came from
+  const own = 'session_e2eOwn', was = opened().length;
+  await as(A)('/forks', 'POST', { adopt: own, name: 'Backend (fork)' }); await as(A)('/forks', 'POST', { adopt: own, name: 'Backend (fork)' });
+  ok(await until(() => opened().length > was) && opened().slice(was).join() === `open|${A}|1|Backend (fork)|${own}`, 'a fork made from the menu of claude.ai is started, once: ' + opened().slice(was));
+  ok((await sessions()).map((x) => x.id).join().includes(A + ',' + own), 'and goes under the session it came from');
+  await new Promise((r) => setTimeout(r, 1500)); await raw(`/s/${own}/forks`, 'DELETE');
+  ok(!(await sessions()).some((x) => x.id === own), 'and closes like any other');
 
   // one that does not open says so in the note
   require('fs').writeFileSync(opened.file + '.fail', '');

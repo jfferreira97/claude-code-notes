@@ -10,20 +10,23 @@ var ccn = (() => {
   const api = {
     call,
     groups: [],
-    usage: null, // how full the plan is and who used it: { windows, used }
-    // what a session is doing, in a line: { mood: work | needs | stopped | idle, text }
+    // What a session has for the person, in a line: { mood: needs | done | work | stopped, text }; nothing when there is nothing to know.
+    // The kind and the time come first, so that only the words are cut when the row is too narrow.
     line(s) {
       const t = s.status; if (!t) return null;
-      const at = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), past = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' days'; };
-      if (t.needs && t.state !== 'working') return { mood: 'needs', text: 'Needs you: ' + t.needs };
-      if (!s.online) return { mood: 'idle', text: 'Offline' };
-      if (t.state === 'compacting') return { mood: 'work', text: 'Making its conversation shorter' };
-      if (t.state === 'working') return { mood: 'work', text: (t.said || 'Working') + (t.since && Date.now() - t.since > 60000 ? ' · ' + past(t.since) : '') };
-      if (t.state === 'stopped') return { mood: 'stopped', text: t.until ? `Out of usage, goes on by itself at ${at(t.until)}` : 'Out of usage' };
-      if (t.compacted?.why) return { mood: 'idle', text: `Not compacted: ${t.compacted.why} · ${past(t.compacted.at)}` };
-      if (t.compacted) return { mood: 'idle', text: `Compacted, it was ${Math.round(t.compacted.from / 1000)}k${s.tokens < t.compacted.from ? `, now ${Math.round(s.tokens / 1000)}k` : ''} · ${past(t.compacted.at)}` };
-      return t.said ? { mood: 'idle', text: t.said + (t.since ? ' · ' + past(t.since) : '') } : null;
+      const at = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const past = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? '' : m < 60 ? ` ${m} min` : m < 2880 ? ` ${Math.round(m / 60)} h` : ` ${Math.round(m / 1440)} d`; };
+      const say = (mood, kind, words) => ({ mood, text: kind + (words ? ' · ' + words : '') });
+      if (t.ask) return say('needs', 'Asks you', t.ask);
+      if (t.needs && t.state !== 'working') return say('needs', 'Needs you', t.needs);
+      if (s.opening) return say('work', 'Opening');
+      if (!s.online) return t.queued ? say('stopped', 'Offline', `${t.queued} note${t.queued > 1 ? 's' : ''} waiting`) : t.done ? say('done', 'Done' + past(t.done.at), t.done.text) : null;
+      if (t.state === 'working') return say('work', `Working${t.since ? past(t.since) : ''}${t.queued ? `, ${t.queued} next` : ''}`, t.on);
+      if (t.state === 'stopped') return say('stopped', 'Out of usage' + (t.until ? ', back ' + at(t.until) : ''));
+      if (t.done && s.id !== api.reading) return say('done', (t.done.not ? 'Not done' : 'Done') + past(t.done.at), t.done.text);
+      return null;
     },
+    reading: null, // the session the person is looking at now
     forks: false, // can this server open forks?
     pick: null, // sidebar.js sets it: starts choosing the sessions of a group
     esc: (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]),
@@ -31,7 +34,9 @@ var ccn = (() => {
     groupOf: (sid) => api.groups.find((g) => g.sessions.some((s) => s.id === sid)),
     nameOf: (sid) => api.groupOf(sid)?.sessions.find((s) => s.id === sid)?.name || 'another session',
     // the master first, then its threads in the order they were picked
-    ordered: (g) => [...g.sessions].sort((a, b) => (b.id === g.master) - (a.id === g.master)),
+    // (a fork comes right after the session it came from)
+    ordered: (g) => g.sessions.filter((s) => !s.fork).sort((a, b) => (b.id === g.master) - (a.id === g.master))
+      .flatMap((s) => [s, ...g.sessions.filter((f) => f.fork?.of === s.id).sort((a, b) => a.fork.n - b.fork.n)]),
     onGroups: (fn) => { listeners.add(fn); fn(); },
     async refreshGroups() {
       const r = await call('/groups');
@@ -41,11 +46,21 @@ var ccn = (() => {
       if (JSON.stringify(r.data) !== before) listeners.forEach((fn) => fn());
     },
   };
-  api.refreshUsage = async () => { const r = await call('/usage'); if (r.data?.windows) { const was = JSON.stringify(api.usage); api.usage = r.data; if (JSON.stringify(r.data) !== was) listeners.forEach((fn) => fn()); } };
-  api.refreshUsage(); setInterval(() => { if (!document.hidden) api.refreshUsage(); }, 60000);
   api.refreshGroups();
   call('/config').then((r) => { if (r.data?.forks) { api.forks = true; listeners.forEach((fn) => fn()); } });
   setInterval(() => { if (!document.hidden) api.refreshGroups(); }, POLL_MS);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { api.refreshGroups(); api.refreshUsage(); } });
+  // A session is read when the person is at the page with it open: they came to it, or moved or typed after it was done.
+  let hand = 0, was = null;
+  const looks = () => {
+    const sid = document.hidden ? null : api.current(), s = sid && api.groupOf(sid)?.sessions.find((x) => x.id === sid);
+    if (sid !== was) { if (was !== null) hand = Date.now(); was = sid; }
+    const reading = s?.status?.done && hand > s.status.done.at ? sid : null;
+    if (reading === api.reading) return;
+    api.reading = reading; if (reading) call(`/s/${sid}/seen`, 'POST');
+    listeners.forEach((fn) => fn());
+  };
+  for (const e of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(e, () => { if (Date.now() - hand > 1000) { hand = Date.now(); looks(); } }, { capture: true, passive: true });
+  setInterval(looks, 500);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { api.refreshGroups(); } });
   return api;
 })();

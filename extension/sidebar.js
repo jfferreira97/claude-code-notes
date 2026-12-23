@@ -23,8 +23,8 @@
   const LOOK = `
     [data-ccn-role=master] a > :first-child{margin-inline-start:18px !important}
     [data-ccn-role=thread] a > :first-child{margin-inline-start:24px !important}
-    [data-ccn-role=thread][data-ccn-fork] a > :first-child{margin-inline-start:36px !important}
-    [data-ccn-role=thread][data-ccn-fork]::before{width:20px}
+    /* a fork hangs from the name of its session. claude.ai may set such a row in by itself: --ccn-in (its words) and --ccn-by (the whole link) take that back */
+    [data-ccn-role=thread][data-ccn-fork] a > :first-child{margin-inline-start:calc(44px - var(--ccn-in,0px)) !important}
     [data-ccn-hidden]{display:none !important}
     [data-ccn-box]{position:relative}
     [data-ccn-through]{position:static !important}
@@ -34,12 +34,17 @@
     :root:has(${THREAD_MENU}) [role=menu] [role=separator]:has(+ [role=group] > ${page.menuMove}:only-child){display:none !important}
     [data-ccn-role=thread]::before{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:-2px;height:18px;width:9px;box-sizing:border-box;
       border:solid currentColor;border-width:0 0 1px 1px;border-bottom-left-radius:6px;opacity:.28}
-    [data-ccn-role=thread]:not([data-ccn-last])::after{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:14px;bottom:1px;width:1px;background:currentColor;opacity:.28}
+    [data-ccn-role=thread][data-ccn-fork]::before{left:37px}
+    [data-ccn-role=thread][data-ccn-fork]::after{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:-2px;bottom:1px;width:23px;opacity:.28;
+      background:linear-gradient(currentColor,currentColor) 0 0/var(--ccn-trunk,1px) 100% no-repeat,linear-gradient(currentColor,currentColor) 100% 100%/var(--ccn-next,0px) calc(100% - 12px) no-repeat}
+    [data-ccn-fork][data-ccn-last]{--ccn-trunk:0px}[data-ccn-fork][data-ccn-more]{--ccn-next:1px}
+    [data-ccn-role=thread]:not([data-ccn-last],[data-ccn-fork])::after{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:14px;bottom:1px;width:1px;background:currentColor;opacity:.28}
     /* what the session is doing, under its name: drawn from an attribute, inside the row's own link, so it opens the session too */
     a[data-ccn-line]{position:relative}
     a[data-ccn-line]::after{content:attr(data-ccn-line);position:absolute;left:28px;right:10px;bottom:5px;font-size:11px;line-height:14px;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.55;pointer-events:none}
-    [data-ccn-role=thread] a[data-ccn-line]::after{left:34px}[data-ccn-role=thread][data-ccn-fork] a[data-ccn-line]::after{left:46px}
-    a[data-ccn-mood=work]::after{opacity:.75}
+    [data-ccn-role=thread] a[data-ccn-line]::after{left:34px}[data-ccn-role=thread][data-ccn-fork] a[data-ccn-line]::after{left:calc(54px - var(--ccn-by,0px))}
+    a[data-ccn-mood=done]::after{opacity:.95}
+    a[data-ccn-mood=done] > :first-child{font-weight:600}
     a[data-ccn-mood=needs]::after{opacity:1;color:color-mix(in srgb,#d99a2b 78%,currentColor)}
     .ccn-group[data-first]{opacity:.75 !important;visibility:visible !important}
     .ccn-fold{all:unset;box-sizing:border-box;position:absolute;z-index:2;left:5px;top:6px;width:20px;height:20px;display:grid;place-items:center;border-radius:5px;cursor:pointer;opacity:.6;color:inherit}
@@ -89,7 +94,7 @@
   };
 
   const set = (el, k, v) => { if (v == null) { if (el.hasAttribute(k)) el.removeAttribute(k); } else if (el.getAttribute(k) !== String(v)) el.setAttribute(k, v); };
-  const TAGS = ['data-ccn-role', 'data-ccn-fork', 'data-ccn-last', 'data-ccn-hidden', 'data-ccn-pick', 'data-ccn-order', 'data-ccn-anchor', 'data-ccn-at', 'data-ccn-box', 'data-ccn-through', 'data-ccn-line', 'data-ccn-mood', 'data-ccn-tall'];
+  const TAGS = ['data-ccn-role', 'data-ccn-fork', 'data-ccn-more', 'data-ccn-last', 'data-ccn-hidden', 'data-ccn-pick', 'data-ccn-order', 'data-ccn-anchor', 'data-ccn-at', 'data-ccn-box', 'data-ccn-through', 'data-ccn-line', 'data-ccn-mood', 'data-ccn-tall'];
 
   // ---- the line under the name of each session of a group
   // Everything from the row down to its link is made taller by the same amount: the page gives some of them a height of their own.
@@ -104,8 +109,11 @@
     const heights = new Set();
     for (const r of shown) {
       let l = ccn.line(g.sessions.find((s) => s.id === r.sid) || {});
-      // a folded group still says that one of its threads waits for the person
-      if (!open && r.sid === g.master && l?.mood !== 'needs') { const s = g.sessions.find((x) => !shown.some((y) => y.sid === x.id) && ccn.line(x)?.mood === 'needs'); if (s) l = { mood: 'needs', text: s.name + ' needs you: ' + s.status.needs }; }
+      // a folded group still says what its threads have for the person
+      if (!open && r.sid === g.master && l?.mood !== 'needs') {
+        const of = (mood) => ccn.ordered(g).filter((x) => !shown.some((y) => y.sid === x.id) && ccn.line(x)?.mood === mood), [s] = of('needs'), done = of('done');
+        if (s) l = { mood: 'needs', text: s.name + ': ' + ccn.line(s).text }; else if (!l && done.length) l = { mood: 'done', text: 'Done · ' + done.map((x) => x.name).join(', ') };
+      }
       if (!l || cramped > 3) continue;
       const els = chain(r);
       for (const el of els) if (!el.hasAttribute('data-ccn-tall') && el.offsetHeight) own.set(el, el.offsetHeight);
@@ -117,6 +125,17 @@
     }
     for (const h of heights) lineCss += `[data-ccn-tall="${h}"]{box-sizing:border-box !important;height:${h}px !important;max-height:none !important}`;
     if (heights.size) lineCss += `a[data-ccn-line]{padding-bottom:${plain + TALL}px !important}`;
+  }
+
+  // how much further in than a plain row the page itself draws this one: "words:link", in pixels
+  const ins = new WeakMap();
+  function setIn(top, r) {
+    const left = (el) => el.getBoundingClientRect().left, by = (x) => left(x.a) - left(x.row);
+    const words = (x) => { const c = x.a.firstElementChild; return c ? left(c) - left(x.row) - (parseFloat(getComputedStyle(c).marginInlineStart) || 0) : 0; };
+    if (r.a.offsetWidth && top.a.offsetWidth) { const near = (n) => (Math.abs(n) < 60 ? Math.round(n) : 0); ins.set(r.row, `${near(words(r) - words(top))}:${near(by(r) - by(top))}`); }
+    const v = ins.get(r.row) || '0:0', [a, b] = v.split(':');
+    if (v !== '0:0') lineCss += `[data-ccn-fork="${v}"]{--ccn-in:${a}px;--ccn-by:${b}px}`;
+    return v;
   }
 
   // ---- drawing: from the groups and the rows on the page to attributes. Running it again changes nothing.
@@ -138,11 +157,14 @@
       const open = !folded.has(g.id) || !!picking;
       tag(top.row, 'data-ccn-role', 'master'); if (first) tag(top.row, 'data-ccn-order', n++);
       const shown = under.filter((r) => open || r.sid === here); // the open session is never folded away
+      const forkOf = (r) => { const f = g.sessions.find((s) => s.id === r?.sid)?.fork; return f && f.of !== g.master && all.has(f.of) ? f.of : null; }; // one of the master is a thread like the others
+      const trunk = shown.findLastIndex((r) => !forkOf(r)); // the master's line ends there; what comes after hangs from that thread
       for (const r of under) {
         tag(r.row, 'data-ccn-role', 'thread'); if (!away) tag(r.row, 'data-ccn-order', n++);
-        if (g.sessions.find((s) => s.id === r.sid)?.fork) tag(r.row, 'data-ccn-fork', '');
+        const i = shown.indexOf(r);
+        if (forkOf(r)) { tag(r.row, 'data-ccn-fork', setIn(top, r)); if (forkOf(shown[i + 1]) === forkOf(r)) tag(r.row, 'data-ccn-more', ''); }
         if (!shown.includes(r)) tag(r.row, 'data-ccn-hidden', '');
-        else if (r === shown.at(-1)) tag(r.row, 'data-ccn-last', '');
+        else if (i >= trunk) tag(r.row, 'data-ccn-last', '');
       }
       lines(g, [top, ...shown], all, open, tag);
       if (away) far += follows(g, top, shown, tag);

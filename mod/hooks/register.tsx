@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
 import type { Cut, Group, Note, NoteState, Sheet } from '../types'
 
@@ -93,22 +93,18 @@ let workedAt = 0 // when the last turn of real work ended; 0: none since the sta
 let tidying: { askedAt: number; workedAt?: number; turnId?: string; ready?: boolean } | undefined
 const TIDY = '[sheet, then compact]'
 let asked = false // on the page: now, however long it is
-let compacted: { at: number; from: number; why?: string } | undefined // the last compaction; why: it was not compacted
 let squeezing = 0 // since when a compaction is under way
-let size = 0 // the conversation, when it was last looked at
 function kept($: EngineInterface, why: string) {
   squeezing = 0
-  compacted = { at: Date.now(), from: size, why }
   $.ui.log('not compacted: ' + why, { to: 'debug' })
 }
-// when it will be compacted if nobody uses it: said on the page, so that it is no surprise
+// when it will be compacted if nobody uses it
 async function dueAt($: EngineInterface, tokens: number): Promise<number | undefined> {
   if (tidying || !workedAt || tokens < HEAVY) return undefined
   const s = await sheet($)
   return s.at && s.of === (await sessionId($)) ? Math.max(workedAt + IDLE_MS, tidyFrom + 5 * 60_000) : undefined
 }
 async function tidy($: EngineInterface, tokens: number) {
-  size = tokens
   if (squeezing && Date.now() - squeezing > 5 * 60_000) kept($, 'no answer in 5 minutes')
   if (busy || squeezing) return
   if (tidying?.ready) {
@@ -132,21 +128,52 @@ async function tidy($: EngineInterface, tokens: number) {
   }).catch(() => { tidying = undefined })
 }
 
-// ---- what the page shows of this session: what it is doing, what it needs, how full the plan is
+// ---- what the page shows of this session: what it is doing, what it needs
 // The words are claude.ai's own summary of the session (get_session), so this costs nothing of the plan.
 // A turn that the usage limit cut is taken up again when the limit is over, so that nobody has to come back to say "go on".
 const cut = atom({ plugin: 'session-notes', key: 'cut' } as const, null as Cut | null)
 type Seen = { state?: 'working' | 'idle' | 'stopped'; since?: number; said?: string; needs?: string; until?: number }
 type Summary = { task_summary?: string; post_turn_summary?: { needs_action?: string; recent_action?: string; status_detail?: string; status_category?: string }; rate_limit_info?: { status?: string; resetsAt?: number } }
 let seen: Seen = {}
+let quiet = false // the last turn was only the sheet and the compaction: nothing for the person to read
+let opened = false // claude.ai has it as opened since that turn ended
 let turnAt = 0 // when the turn that is running, or the last one, began or ended
 let looks = 0 // how often the summary was read since then
 let lookAt = 0
-let limits: { limits: SessionRateLimit[]; limitsAt: number } | undefined
 async function summary($: EngineInterface): Promise<Summary> {
   const r = await $.mcp.call('claude-code-remote', 'get_session', {})
   const s = (JSON.parse((r.content ?? []).map(c => ('text' in c ? String(c.text) : '')).join('')) as { ccr?: { external_metadata?: Summary } }).ccr?.external_metadata
   return s ?? {}
+}
+// A fork made from claude.ai's own menu waits, in this session's environment, for a machine to take it, and this session's host
+// serves only this one: the notes server is told, and starts it. Seen from here, so it also works for one made on the phone.
+// And one whose conversation the person deleted or archived there is over: it is closed here too.
+let gone: string[] = [] // forks of this session that are not running
+const looked = new Set<string>()
+let home: string | undefined // this session's environment
+type Row = { id: string; title?: string; session_status?: string; environment_id?: string; unread?: boolean }
+async function remote<T>($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<T | undefined> {
+  const r = await $.mcp.call('claude-code-remote', tool, args)
+  const text = (r.content ?? []).map(c => ('text' in c ? String(c.text) : '')).join('')
+  if (r.isError || !text.includes('{"ccr"')) throw new Error(text.slice(0, 200))
+  return (JSON.parse(text.slice(text.indexOf('{"ccr"'), text.lastIndexOf('}') + 1)) as { ccr?: T }).ccr
+}
+async function lookAround($: EngineInterface) {
+  for (const id of gone) {
+    const s = await remote<Row>($, 'get_session', { session_id: id }).catch(err => (/not found/i.test(String((err as Error)?.message ?? err)) ? null : undefined))
+    if (s === null || s?.session_status === 'SESSION_STATUS_ARCHIVED') await server($, '/s/' + id + '/forks', 'DELETE').catch(() => {})
+  }
+  const rows = (await remote<{ data?: Row[] }>($, 'list_sessions', { limit: 20, mine: true }))?.data ?? []
+  const me = await sessionId($), own = rows.find(s => s.id === me)
+  opened = !!own && !own.unread && !busy && Date.now() - turnAt > 15_000
+  for (const s of rows) {
+    if (s.session_status !== 'SESSION_STATUS_PENDING' || looked.has(s.id)) continue
+    home ??= (await remote<Row>($, 'get_session', {}))?.environment_id
+    const env = (await remote<Row>($, 'get_session', { session_id: s.id }))?.environment_id
+    if (!home || !env) continue
+    looked.add(s.id)
+    if (env === home) await api($, '/forks', 'POST', { adopt: s.id, name: s.title }).catch(() => { looked.delete(s.id) })
+  }
 }
 async function tell($: EngineInterface) {
   const now = Date.now(), c = await read($, cut)
@@ -156,12 +183,12 @@ async function tell($: EngineInterface) {
     const s = await summary($).catch((): Summary => ({})), p = s.post_turn_summary
     seen = busy ? { said: s.task_summary } : { said: p?.status_detail || p?.recent_action, needs: p?.needs_action }
   }
-  const { tokens } = (await $.session.usage()).context
   const back = (await api($, '/status', 'POST', {
     ...(c && !busy ? { said: undefined } : seen), state: squeezing || (tidying && (busy || tidying.ready)) ? 'compacting' : busy ? 'working' : c ? 'stopped' : 'idle', since: turnAt || undefined, until: c && !busy ? c.until : undefined,
-    local: await $.session.id(), ...limits, compacted, compactsAt: busy ? undefined : await dueAt($, tokens ?? 0),
-  })) as { compact?: boolean; archive?: string[] }
+    quiet, read: opened,
+  })) as { compact?: boolean; archive?: string[]; forks?: string[] }
   if (back.compact) asked = true
+  gone = back.forks ?? []
   for (const session_id of back.archive ?? []) await $.mcp.call('claude-code-remote', 'archive_session', { session_id }).catch(() => {})
 }
 // was it the usage limit that ended this turn, and when is it over?
@@ -255,19 +282,13 @@ export const register: Register = on => {
     if (e.trigger === 'precompute') return r
     if (!r.messages) { kept($, r.skip ?? 'refused'); return r }
     squeezing = 0
-    if (r.tokensBefore) compacted = { at: Date.now(), from: r.tokensBefore } // the new length comes with its next answer: the engine's own count leaves out the instructions and the tools
     return r
-  })
-  // the plan's windows, as the last answer from the API reported them
-  on('session.measure', async ($, e, next) => {
-    if (e.rateLimits.length) limits = { limits: e.rateLimits, limitsAt: Date.now() }
-    return next(e)
   })
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'notes', description: 'Show this session\'s sticky notes' })
     await $.tool.register(NOTE_TOOL)
     await $.tool.register(SHEET_TOOL)
-    $.clock.every(POLL_MS, () => { relay($).catch(() => {}); keepTool($).catch(() => {}).then(() => pickUp($)).catch(() => {}); if (++ticks % 2 === 0) tell($).then(() => goOn($)).catch(() => {}) })
+    $.clock.every(POLL_MS, () => { relay($).catch(() => {}); keepTool($).catch(() => {}).then(() => pickUp($)).catch(() => {}); if (++ticks % 2 === 0) tell($).then(() => goOn($)).catch(() => {}); if (ticks % 3 === 0) lookAround($).catch(() => {}) })
     return next(e)
   })
 
@@ -276,7 +297,7 @@ export const register: Register = on => {
     const r = await next(e)
     if (e.agentId !== undefined) return r
     busy = true
-    compacted = undefined
+    quiet = opened = false
     turnAt = Date.now(); lookAt = turnAt + 8_000; seen = {}
     await update($, cut, () => null) // whatever starts it, the session is at work again
     if (e.text.includes(TIDY)) tidying = { askedAt: tidying?.askedAt ?? Date.now(), workedAt: tidying?.workedAt, turnId: e.turnId } // it may have been asked before a restart
@@ -295,6 +316,7 @@ export const register: Register = on => {
     if (until && tidying?.turnId !== e.turnId) await update($, cut, () => ({ at: turnAt, until, note: turnNote?.turnId === e.turnId ? turnNote.id : undefined }))
     if (until) tidyFrom = until
     if (tidying?.turnId === e.turnId) {
+      quiet = true
       // compacted only if the sheet was written now, or after the last real work; if not, the conversation stays whole
       const at = (await sheet($).catch(() => undefined))?.at
       if (e.reason === 'answer' && !until && at && Date.parse(at) >= (tidying.workedAt ?? tidying.askedAt) - 1000) tidying.ready = true
@@ -375,7 +397,7 @@ export const register: Register = on => {
       }))
       const text =
         (fork
-          ? `This session is a FORK of "${s.name}": a new conversation, opened by the person for one job, that starts from the sheet of "${s.name}" and not from its conversation. The folder it started in is an empty one of its own; ` +
+          ? `This session is a FORK of "${s.name}": a new conversation, opened by the person for one job, that starts from ${fork.whole ? `a copy of the conversation of "${s.name}"` : `the sheet of "${s.name}" and not from its conversation`}. The folder it started in is an empty one of its own; ` +
             'the project is the folder around it, and its files are the real ones, not a copy. Other sessions work on the same files at the same time: look at what changed before touching a file, change only what the job needs, and stage only your own changes. ' +
             'The job comes as a sent note or from the person here. When it is done, first add to the sheet (sheet tool, "add") one line with what was decided or changed that the session must know, then answer the note. ' +
             'The fork is closed after that: leave nothing running that depends on it, and nothing worth keeping only in this conversation.\n\n'

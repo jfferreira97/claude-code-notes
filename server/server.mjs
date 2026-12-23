@@ -18,12 +18,13 @@
 // PUT    /s/:sid/sheet            { text }         -> the same   replaces it (kept as data/<sid>.sheet.md, the old ones in .sheets.jsonl)
 // POST   /s/:sid/sheet            { text }         -> the same   adds one line under "From the forks"
 // POST   /s/:sid/forks            { name, note | text } -> { id, name }   opens a fork: a new session that starts from the sheet; the note goes to it
+// POST   /s/:sid/forks            { adopt, name }  one the person opened from claude.ai's own menu: it goes under this session, and is started
 // DELETE /s/:sid/forks                             -> { ok }   closes this session, which is a fork
 // GET    /config                                   -> { forks, max }   forks need NOTES_FORK_CMD, see README
 // GET    /s/:sid/events?after=N                    -> { events: [{ n, at, kind, note, before }], last }
 //
-// POST   /s/:sid/status  { state, since, said, needs, until, local, limits, limitsAt }   what its mod says of the session
-// GET    /usage                                    -> { windows: [{ kind, percent, resetsAt, at }], used: { five_hour: [{ id, name, share }], seven_day } }
+// POST   /s/:sid/status  { state, since, said, needs, until, quiet, read }   what its mod says of the session
+// POST   /s/:sid/seen                              -> { ok }   the person looked at the session
 // GET    /groups                                   -> [{ id, master, sessions: [{ id, name, online }] }]
 // PUT    /groups/:id              { master, sessions: [{ id, name }] }   (id "new" makes one) -> group
 // DELETE /groups/:id                               -> { ok }
@@ -36,7 +37,6 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, ex
 import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { usageOf } from './usage.mjs';
 
 const PORT = +(process.env.PORT || 8260);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -104,42 +104,39 @@ const withOnline = (g) => ({ ...g, sessions: g.sessions.map((s) => ({ ...s, onli
 const status = new Map();
 const compactNow = new Set(), toArchive = new Map(); // asked on the page: given to the session's mod with its next word
 
+// what the person has not seen yet: when the last work of each session ended, and when they last looked at it or wrote in it
+const READ = join(DATA, 'read.index.json'), read = { from: Date.now(), seen: {}, ended: {}, ...readJson(READ, {}) };
+const look = (sid) => { read.seen[sid] = Date.now(); writeJson(READ, read); };
+const oneLine = (x) => clean(x).replace(/\s+/g, ' ').slice(0, 200) || undefined;
+const OVER = ['done', 'notdone'];
 function statusOf(sid) {
-  const s = status.get(sid), q = every().find((n) => n.sent?.to === sid && n.sent.state === 'question');
-  if (!s && !q) return undefined;
-  const { state = 'idle', since, said, needs, until, compactsAt, compacted } = s || {};
-  return { state, since, said, needs: q ? 'an answer in note #' + q.id : needs, until, compactsAt, compacted };
+  const failed = member(sid)?.failed; // a fork that no machine took
+  if (failed) return { state: 'idle', needs: 'it did not start: ' + failed };
+  const { state = 'idle', since, said, needs, until } = status.get(sid) || {};
+  const mine = every().filter((n) => n.sent?.to === sid), of = (s) => mine.find((n) => n.sent.state === s);
+  const word = (n) => n?.sent.thread.findLast((t) => t.by === 'claude'), at = (n) => (OVER.includes(n.sent.state) ? Date.parse(word(n)?.at) || 0 : 0);
+  const ask = of('question'), queued = mine.filter((n) => ['sent', 'received'].includes(n.sent.state)).length;
+  const out = { state, since, needs, until, queued: queued || undefined, ask: ask && oneLine(word(ask)?.text || ask.text), on: state === 'working' ? oneLine(of('working')?.text) || said : undefined };
+  // done and not looked at yet: the note it was for says best what it was, else claude.ai's own words
+  const ended = read.ended[sid], end = Math.max(ended?.at || 0, ...mine.map(at));
+  if (state === 'idle' && end > (read.seen[sid] || read.from)) {
+    const note = mine.find((n) => at(n) && end - at(n) < 120_000);
+    out.done = { at: end, text: note ? oneLine(note.text) : ended?.said, not: note?.sent.state === 'notdone' || undefined };
+  }
+  return out;
 }
-
-// ---- the plan: how full its windows are (the newest reading of any session) and who used them
-const USAGE = join(DATA, 'usage.index.json'), used = usageOf(process.env.NOTES_RECORDS || undefined);
-const plan = { windows: {}, known: {}, ...readJson(USAGE, {}) }; // known: Claude Code's own id of a conversation -> { id, name }
-const LENGTH = { five_hour: 5 * 3600e3, seven_day: 7 * 86400e3 };
 async function statusRoute(req, res, sid) {
   if (req.method !== 'POST') return send(res, 405, { error: 'method' });
-  const b = await body(req), line = (t) => clean(t).replace(/\s+/g, ' ').slice(0, 300) || undefined, num = (n) => (Number.isFinite(n) ? n : undefined);
-  status.set(sid, { state: ['working', 'stopped', 'compacting'].includes(b.state) ? b.state : 'idle', since: num(b.since), said: line(b.said), needs: line(b.needs), until: num(b.until), compactsAt: num(b.compactsAt), compacted: num(b.compacted?.at) && num(b.compacted.from) ? { at: b.compacted.at, from: b.compacted.from, why: line(b.compacted.why) } : undefined });
-  const before = JSON.stringify(plan);
-  for (const l of Array.isArray(b.limits) ? b.limits : []) {
-    if (!LENGTH[l?.kind] || !Number.isFinite(l.percentUsed) || !num(b.limitsAt) || plan.windows[l.kind]?.at >= b.limitsAt) continue;
-    plan.windows[l.kind] = { percent: l.percentUsed, resetsAt: Date.parse(l.resetsAt) || undefined, at: b.limitsAt };
-  }
-  if (/^[\w-]{8,64}$/.test(b.local || '')) { const m = member(sid); if (m) plan.known[b.local] = { id: sid, name: m.name }; }
-  if (JSON.stringify(plan) !== before) writeJson(USAGE, plan);
-  send(res, 200, { ok: true, compact: compactNow.delete(sid) || undefined, archive: toArchive.get(sid) });
+  const b = await body(req), num = (n) => (Number.isFinite(n) ? n : undefined);
+  const s = { state: ['working', 'stopped', 'compacting'].includes(b.state) ? b.state : 'idle', since: num(b.since), said: oneLine(b.said), needs: oneLine(b.needs), until: num(b.until) };
+  status.set(sid, s);
+  const was = read.ended[sid];
+  if (s.state === 'idle' && s.since && !b.quiet && (was?.at !== s.since || (s.said && s.said !== was.said))) { read.ended[sid] = { at: s.since, said: s.said }; writeJson(READ, read); }
+  if (b.read && statusOf(sid).done) look(sid); // claude.ai says it was opened, here or on another device
+  // its forks that are not running: the mod can ask claude.ai whether they still exist
+  const forks = (groups.find((g) => g.sessions.some((x) => x.id === sid))?.sessions || []).filter((x) => x.fork?.of === sid && !x.opening && !online(x.id)).map((x) => x.id);
+  send(res, 200, { ok: true, compact: compactNow.delete(sid) || undefined, archive: toArchive.get(sid), forks });
   toArchive.delete(sid);
-}
-async function usageRoute(req, res) {
-  if (req.method !== 'GET') return send(res, 405, { error: 'method' });
-  // reading the records of a week takes a while the first time: what is known so far is the answer, and "reading" says so
-  if (Date.now() - used.at > 60_000) { const r = used.refresh(); await Promise.race([r, new Promise((ok) => setTimeout(ok, used.at ? 3000 : 200))]); }
-  const windows = [], by = {};
-  for (const [kind, w] of Object.entries(plan.windows)) {
-    const over = w.resetsAt && w.resetsAt < Date.now(); // a new window began, and nobody has said yet how full it is
-    windows.push({ kind, percent: over ? 0 : w.percent, resetsAt: over ? undefined : w.resetsAt, at: w.at });
-    by[kind] = used.since(over ? w.resetsAt : (w.resetsAt || Date.now()) - LENGTH[kind], Object.fromEntries(Object.entries(plan.known).map(([k, s]) => [k, { ...s, name: member(s.id)?.name || s.name }])));
-  }
-  send(res, 200, { windows, used: by, reading: !used.at || undefined });
 }
 const inGroups = (sid) => groups.some((g) => g.sessions.some((s) => s.id === sid));
 const member = (sid) => groups.flatMap((g) => g.sessions).find((s) => s.id === sid);
@@ -178,7 +175,7 @@ const news = (sid, text) => appendFileSync(file(sid, '.events.jsonl'), JSON.stri
 
 // ---- forks: a session for one job, opened from a lasting one. It starts from that session's sheet, not from its conversation.
 // How a session is started belongs to the machine: NOTES_FORK_CMD does it. It is told what to do in FORK_ACTION (open, close),
-// FORK_OF, FORK_N, FORK_NAME and FORK_SESSION, and says "session_…" on a line of its own when open, or "error: why".
+// FORK_OF, FORK_N, FORK_NAME and FORK_SESSION (to open: only when claude.ai made it already), and says "session_…" on a line of its own when open, or "error: why".
 const opener = (action, vars) => new Promise((ok, no) => {
   const p = spawn(FORK_CMD, { shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, FORK_ACTION: action, ...vars } });
   let out = '';
@@ -193,6 +190,8 @@ const dropMember = (sid) => { for (const g of groups) g.sessions = g.sessions.fi
 // every note sent to a session, wherever it was written: change(note) and save
 const eachSentTo = (sid, change) => { for (const [owner, notes] of [...store]) { const mine = notes.filter((n) => n.sent?.to === sid); if (mine.length) { mine.forEach(change); save(owner, notes); } } };
 const stopNote = (why) => (n) => { if (OPEN.includes(n.sent.state)) { n.sent.state = 'notdone'; n.sent.thread.push({ by: 'claude', text: why, at: now() }); } };
+// the first words of the note, as a name (it goes through a command line: letters, digits and plain punctuation only)
+const jobOf = (t) => clean(clean(t).split('\n')[0].replace(/[^\p{L}\p{N} .,_-]+/gu, ' ')).replace(/^[-. ]+/, '').replace(/^(.{0,38}\S)\s.*$/, (all, a) => (all.length > 40 ? a : all)).slice(0, 48);
 async function forkRoute(req, res, sid) {
   if (!FORK_CMD) return send(res, 501, { error: 'forks are not set up on this server (NOTES_FORK_CMD)' });
   if (req.method === 'DELETE') {
@@ -201,6 +200,7 @@ async function forkRoute(req, res, sid) {
   }
   if (req.method !== 'POST') return send(res, 405, { error: 'method' });
   const b = await body(req), of = lastsFor(sid), text = clean(b.text);
+  if (b.adopt) return adopt(res, of, b);
   if (groups.flatMap((g) => g.sessions).filter((s) => s.fork).length >= FORKS_MAX) return send(res, 409, { error: `${FORKS_MAX} forks are open already, close one first` });
   const owner = b.note && ownerOf(sid, b.note);
   if (b.note && !owner) return send(res, 404, { error: 'no such note' });
@@ -208,7 +208,7 @@ async function forkRoute(req, res, sid) {
   if (!g) { g = { id: newId(), master: of, sessions: [{ id: of, name: clean(b.name).slice(0, 200) || of }] }; groups.push(g); }
   const taken = g.sessions.filter((s) => s.fork?.of === of).map((s) => s.fork.n);
   let n = 1; while (taken.includes(n)) n++;
-  const fork = { id: 'opening-' + newId(), name: `${member(of).name} fork ${n}`, fork: { of, n }, opening: true };
+  const fork = { id: 'opening-' + newId(), name: jobOf(owner ? load(owner).find((x) => x.id === b.note).text : text) || `${member(of).name} fork ${n}`, fork: { of, n }, opening: true };
   g.sessions.splice(g.sessions.findIndex((s) => s.id === of) + 1 + taken.length, 0, fork); // beside the session it came from
   saveGroups();
   // the note waits in the fork's name until it is up
@@ -227,6 +227,22 @@ async function forkRoute(req, res, sid) {
     eachSentTo(was, (x) => { x.sent.name = fork.name; stopNote('The fork did not open: ' + e.message)(x); });
     dropMember(was);
   }
+}
+// claude.ai's own menu makes a fork too, with the whole conversation in it. It waits for a machine to take it, and the session it
+// came from is busy being itself: so it is started here like any other. It keeps its place in the list also when that fails.
+async function adopt(res, of, b) {
+  const g = groups.find((x) => x.sessions.some((s) => s.id === of));
+  if (!SID.test(b.adopt) || !g) return send(res, 400, { error: 'no such session' });
+  if (member(b.adopt)) return send(res, 200, { id: b.adopt });
+  const all = groups.flatMap((x) => x.sessions).filter((s) => s.fork), taken = all.filter((s) => s.fork.of === of).map((s) => s.fork.n);
+  let n = 1; while (taken.includes(n)) n++;
+  const fork = { id: b.adopt, name: clean(b.name).slice(0, 200) || `${member(of).name} fork ${n}`, fork: { of, n, whole: true } }; // whole: it has the conversation, not only the sheet
+  g.sessions.splice(g.sessions.findIndex((s) => s.id === of) + 1 + taken.length, 0, fork);
+  saveGroups(); send(res, 200, { id: fork.id });
+  if (all.length >= FORKS_MAX) fork.failed = `${FORKS_MAX} forks are open already, close one first`;
+  else try { await opener('open', { FORK_OF: of, FORK_N: String(n), FORK_NAME: fork.name, FORK_SESSION: fork.id }); } catch (e) { fork.failed = e.message; }
+  if (fork.failed) console.log(now(), 'fork not started:', fork.failed);
+  saveGroups();
 }
 async function closeFork(sid) {
   const s = member(sid);
@@ -262,7 +278,7 @@ async function groupRoutes(req, res, id) {
   if (req.method === 'PUT' && id) {
     const b = await body(req);
     const sessions = (Array.isArray(b.sessions) ? b.sessions : []).filter((s) => SID.test(s?.id || '')).slice(0, 50)
-      .map((s) => ({ id: s.id, name: clean(s.name).slice(0, 200) || s.id, ...(({ fork, opening }) => ({ fork, opening }))(member(s.id) || {}) }));
+      .map((s) => ({ id: s.id, name: clean(s.name).slice(0, 200) || s.id, ...(({ fork, opening, failed }) => ({ fork, opening, failed }))(member(s.id) || {}) }));
     // an open fork stays with the session it came from
     for (const f of groups.find((g) => g.id === id)?.sessions.filter((s) => s.fork) || []) if (sessions.some((s) => s.id === f.fork.of) && !sessions.some((s) => s.id === f.id)) sessions.push(f);
     if (new Set(sessions.map((s) => s.id)).size !== sessions.length || sessions.length < 2) return send(res, 400, { error: 'a group is two or more sessions' });
@@ -328,7 +344,6 @@ createServer(async (req, res) => {
   if (url.pathname === '/health') return send(res, 200, { ok: true });
   if (s === 'groups') return groupRoutes(req, res, sid);
   if (s === 'page') return pageRoute(req, res);
-  if (s === 'usage') return usageRoute(req, res);
   if (s === 'config') return send(res, 200, { forks: !!FORK_CMD, max: FORKS_MAX });
   if (s === 'sessions' && req.method === 'PATCH') {
     const name = clean((await body(req)).name).slice(0, 200);
@@ -346,6 +361,7 @@ createServer(async (req, res) => {
     return send(res, 200, [...load(sid).filter((n) => n.sent?.to === sid), ...incoming(sid)].filter((n) => ['sent', 'received'].includes(n.sent.state) && !held(n)).sort((a, b) => a.sent.at.localeCompare(b.sent.at)));
   }
   if (what === 'status') return statusRoute(req, res, sid);
+  if (what === 'seen' && req.method === 'POST') { look(sid); return send(res, 200, { ok: true }); }
   if (what === 'compact' && req.method === 'POST') { if (member(sid)?.fork) return send(res, 400, { error: 'a fork is closed, not compacted' }); if (!online(sid)) return send(res, 409, { error: 'the session is offline' }); compactNow.add(sid); return send(res, 200, { ok: true }); }
   if (what === 'sheet') return sheetRoute(req, res, sid);
   if (what === 'forks') return forkRoute(req, res, sid);
@@ -373,6 +389,7 @@ createServer(async (req, res) => {
   }
   if (req.method === 'DELETE') {
     const [gone] = notes.splice(i, 1);
+    if (url.searchParams.get('by') !== 'claude' && OVER.includes(gone.sent?.state)) look(gone.sent.to); // its answer was read
     save(owner, notes); if (!['sent', 'done'].includes(gone.sent?.state)) log(hears(owner, gone), 'closed', gone, url.searchParams.get('by'));
     send(res, 200, { ok: true });
     // the last note of a fork, done and closed by the person: the fork's job is over
