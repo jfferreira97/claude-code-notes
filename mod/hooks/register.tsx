@@ -89,7 +89,7 @@ const HEAVY = 150_000
 const IDLE_MS = 20 * 60_000
 let busy = false
 let tidyFrom = 0 // not before this: the usage limit is on
-let workedAt = 0 // when the last turn of real work ended; 0: none since the start, or since it was last made light
+let workedAt = 0 // when the last turn of real work ended, or the session was started again; 0: not since it was last made light
 let tidying: { askedAt: number; workedAt?: number; turnId?: string; ready?: boolean } | undefined
 const TIDY = '[sheet, then compact]'
 let asked = false // on the page: now, however long it is
@@ -285,6 +285,7 @@ export const register: Register = on => {
     return r
   })
   on('session.start', async ($, e, next) => {
+    workedAt ||= Date.now() // a long conversation that is started again and left alone is made light too
     await $.command.register({ name: 'notes', description: 'Show this session\'s sticky notes' })
     await $.tool.register(NOTE_TOOL)
     await $.tool.register(SHEET_TOOL)
