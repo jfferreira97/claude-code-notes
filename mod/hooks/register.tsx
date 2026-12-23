@@ -90,10 +90,17 @@ const IDLE_MS = 20 * 60_000
 let busy = false
 let tidyFrom = 0 // not before this: the usage limit is on
 let workedAt = 0 // when the last turn of real work ended; 0: none since the start, or since it was last made light
-let tidying: { askedAt: number; turnId?: string; ready?: boolean } | undefined
+let tidying: { askedAt: number; workedAt?: number; turnId?: string; ready?: boolean } | undefined
 const TIDY = '[sheet, then compact]'
 let asked = false // on the page: now, however long it is
-let compacted: { at: number; from: number } | undefined
+let compacted: { at: number; from: number; why?: string } | undefined // the last compaction; why: it was not compacted
+let squeezing = 0 // since when a compaction is under way
+let size = 0 // the conversation, when it was last looked at
+function kept($: EngineInterface, why: string) {
+  squeezing = 0
+  compacted = { at: Date.now(), from: size, why }
+  $.ui.log('not compacted: ' + why, { to: 'debug' })
+}
 // when it will be compacted if nobody uses it: said on the page, so that it is no surprise
 async function dueAt($: EngineInterface, tokens: number): Promise<number | undefined> {
   if (tidying || !workedAt || tokens < HEAVY) return undefined
@@ -101,22 +108,26 @@ async function dueAt($: EngineInterface, tokens: number): Promise<number | undef
   return s.at && s.of === (await sessionId($)) ? Math.max(workedAt + IDLE_MS, tidyFrom + 5 * 60_000) : undefined
 }
 async function tidy($: EngineInterface, tokens: number) {
-  if (busy) return
+  size = tokens
+  if (squeezing && Date.now() - squeezing > 5 * 60_000) kept($, 'no answer in 5 minutes')
+  if (busy || squeezing) return
   if (tidying?.ready) {
     tidying = undefined
     workedAt = 0
-    compacted = { at: Date.now(), from: tokens }
-    await $.session.compact({ instructions: 'The session sheet is put back in the context after this, so do not repeat what it says. Keep what it lacks: work that is not finished, background jobs that are running, the last things the person said, and the exact paths and ids in use.' })
+    squeezing = Date.now()
+    // the command, not $.session.compact(): in a session without a terminal that call waits for the next message of the person
+    await $.command.run({ command: 'compact', args: 'The session sheet is put back in the context after this, so do not repeat what it says. Keep what it lacks: work that is not finished, background jobs that are running, the last things the person said, and the exact paths and ids in use.' })
+      .catch(err => kept($, String((err as Error)?.message ?? err)))
     return
   }
   if (tidying) return
   const due = asked ? 0 : await dueAt($, tokens)
   if (due === undefined || Date.now() < due) return
   asked = false
-  tidying = { askedAt: Date.now() }
+  tidying = { askedAt: Date.now(), workedAt: workedAt || undefined }
   void $.prompt.submit({
     text: `${TIDY} This conversation has grown to ${Math.round(tokens / 1000)}k tokens and nobody is using it now, so the session-notes plugin will compact it. First bring this session's sheet up to date with ` +
-      'the sheet tool (action "write", the whole sheet): what the person decided, where the work stands, what is running and what comes next. Whatever is not in it or in the project\'s own files may be lost. ' +
+      'the sheet tool (action "write", the whole sheet, also when little has changed: without it nothing is compacted): what the person decided, where the work stands, what is running and what comes next. Whatever is not in it or in the project\'s own files may be lost. ' +
       'Take out what is finished or no longer true. Do no other work, and answer in one short line, in the language of the conversation.',
   }).catch(() => { tidying = undefined })
 }
@@ -147,7 +158,7 @@ async function tell($: EngineInterface) {
   }
   const { tokens } = (await $.session.usage()).context
   const back = (await api($, '/status', 'POST', {
-    ...(c && !busy ? { said: undefined } : seen), state: tidying && (busy || tidying.ready) ? 'compacting' : busy ? 'working' : c ? 'stopped' : 'idle', since: turnAt || undefined, until: c && !busy ? c.until : undefined,
+    ...(c && !busy ? { said: undefined } : seen), state: squeezing || (tidying && (busy || tidying.ready)) ? 'compacting' : busy ? 'working' : c ? 'stopped' : 'idle', since: turnAt || undefined, until: c && !busy ? c.until : undefined,
     local: await $.session.id(), ...limits, compacted, compactsAt: busy ? undefined : await dueAt($, tokens ?? 0),
   })) as { compact?: boolean; archive?: string[] }
   if (back.compact) asked = true
@@ -239,6 +250,14 @@ async function keepTool($: EngineInterface) {
 
 let ticks = 0
 export const register: Register = on => {
+  on('session.compact', async ($, e, next) => {
+    const r = await next(e)
+    if (e.trigger === 'precompute') return r
+    if (!r.messages) { kept($, r.skip ?? 'refused'); return r }
+    squeezing = 0
+    if (r.tokensBefore) compacted = { at: Date.now(), from: r.tokensBefore } // the new length comes with its next answer: the engine's own count leaves out the instructions and the tools
+    return r
+  })
   // the plan's windows, as the last answer from the API reported them
   on('session.measure', async ($, e, next) => {
     if (e.rateLimits.length) limits = { limits: e.rateLimits, limitsAt: Date.now() }
@@ -260,7 +279,7 @@ export const register: Register = on => {
     compacted = undefined
     turnAt = Date.now(); lookAt = turnAt + 8_000; seen = {}
     await update($, cut, () => null) // whatever starts it, the session is at work again
-    if (e.text.includes(TIDY)) tidying = { askedAt: tidying?.askedAt ?? Date.now(), turnId: e.turnId } // it may have been asked before a restart
+    if (e.text.includes(TIDY)) tidying = { askedAt: tidying?.askedAt ?? Date.now(), workedAt: tidying?.workedAt, turnId: e.turnId } // it may have been asked before a restart
     else tidying = undefined // the person is back: not now
     const id = MARK.exec(e.text)?.[1]
     turnNote = id ? { turnId: e.turnId, id } : undefined
@@ -276,10 +295,10 @@ export const register: Register = on => {
     if (until && tidying?.turnId !== e.turnId) await update($, cut, () => ({ at: turnAt, until, note: turnNote?.turnId === e.turnId ? turnNote.id : undefined }))
     if (until) tidyFrom = until
     if (tidying?.turnId === e.turnId) {
-      // compacted only if the sheet was really written; if not, the conversation stays whole
+      // compacted only if the sheet was written now, or after the last real work; if not, the conversation stays whole
       const at = (await sheet($).catch(() => undefined))?.at
-      if (e.reason === 'answer' && !until && at && Date.parse(at) >= tidying.askedAt - 1000) tidying.ready = true
-      else { tidying = undefined; workedAt = until ? turnAt : 0 }
+      if (e.reason === 'answer' && !until && at && Date.parse(at) >= (tidying.workedAt ?? tidying.askedAt) - 1000) tidying.ready = true
+      else { tidying = undefined; workedAt = until ? turnAt : 0; kept($, until ? 'the usage limit was reached' : 'the sheet was not written') }
     } else workedAt = Date.now()
     if (!turnNote || e.turnId !== turnNote.turnId) return r
     const { id } = turnNote

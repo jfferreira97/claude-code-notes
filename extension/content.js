@@ -291,7 +291,8 @@
     if (!s?.tokens || s.fork) return '';
     const k = Math.round(s.tokens / 1000), c = s.status?.compacted, at = s.status?.compactsAt;
     return `<p class="len">${s.status?.state === 'compacting' ? 'It is being compacted now.' : at ? `The conversation is ${k}k long. If nobody uses it, it compacts itself at ${clock(at)}: the sheet is brought up to date, and the conversation goes on from a summary and the sheet.`
-      : c ? `Compacted ${ago(new Date(c.at).toISOString())}: from ${Math.round(c.from / 1000)}k to ${k}k.` : `The conversation is ${k}k long.${k >= 150 ? ' It compacts itself 20 minutes after its next work.' : ' It compacts itself when it passes 150k and nobody is using it.'}`}</p>${k >= 60 && s.status?.state !== 'compacting' ? '<div class="btns"><button class="do now">Compact now</button></div>' : ''}`;
+      : c?.why ? `Not compacted ${ago(new Date(c.at).toISOString())}: ${esc(c.why)}.`
+      : c ? `Compacted ${ago(new Date(c.at).toISOString())}: it was ${Math.round(c.from / 1000)}k long${s.tokens < c.from ? ` and is ${k}k now` : ''}.` : `The conversation is ${k}k long.${k >= 150 ? ' It compacts itself 20 minutes after its next work.' : ' It compacts itself when it passes 150k and nobody is using it.'}`}</p>${k >= 60 && s.status?.state !== 'compacting' ? '<div class="btns"><button class="do now">Compact now</button></div>' : ''}`;
   }
   const NAMES = { five_hour: '5 hours', seven_day: 'Week' };
   let span = 'five_hour';

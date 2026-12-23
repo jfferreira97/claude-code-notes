@@ -118,7 +118,7 @@ const LENGTH = { five_hour: 5 * 3600e3, seven_day: 7 * 86400e3 };
 async function statusRoute(req, res, sid) {
   if (req.method !== 'POST') return send(res, 405, { error: 'method' });
   const b = await body(req), line = (t) => clean(t).replace(/\s+/g, ' ').slice(0, 300) || undefined, num = (n) => (Number.isFinite(n) ? n : undefined);
-  status.set(sid, { state: ['working', 'stopped', 'compacting'].includes(b.state) ? b.state : 'idle', since: num(b.since), said: line(b.said), needs: line(b.needs), until: num(b.until), compactsAt: num(b.compactsAt), compacted: num(b.compacted?.at) && num(b.compacted.from) ? { at: b.compacted.at, from: b.compacted.from } : undefined });
+  status.set(sid, { state: ['working', 'stopped', 'compacting'].includes(b.state) ? b.state : 'idle', since: num(b.since), said: line(b.said), needs: line(b.needs), until: num(b.until), compactsAt: num(b.compactsAt), compacted: num(b.compacted?.at) && num(b.compacted.from) ? { at: b.compacted.at, from: b.compacted.from, why: line(b.compacted.why) } : undefined });
   const before = JSON.stringify(plan);
   for (const l of Array.isArray(b.limits) ? b.limits : []) {
     if (!LENGTH[l?.kind] || !Number.isFinite(l.percentUsed) || !num(b.limitsAt) || plan.windows[l.kind]?.at >= b.limitsAt) continue;

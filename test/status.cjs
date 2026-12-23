@@ -44,6 +44,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, DATA }) => {
   const li = async (sid) => page.locator(`.dframe-sidebar li:has(a[href="/code/${sid}"])`).first().boundingBox(), high = await li(A);
   ok(high.height === 48 && Math.abs(high.y - b.y) < 1 && c.y - b.y >= 48, 'the row\'s own background takes the line in, and the next name starts below it');
   await page.addStyleTag({ content: '#list .df-drag-shiftable{height:33px !important}' }).then((h) => h.evaluate((e) => { e.id = 'tight'; }));
+  await say(C, { state: 'idle', since: now - 4 * H, said: 'landing page published' }); // the rows are measured when something they say changes
   ok(await until(async () => await text(A) === null && (await box(A)).height === 32), 'where the page makes no room, nothing is drawn over the names');
   await page.reload(); await page.evaluate((x) => { sessions = x; render(); }, [{ id: SID, name: 'Shop (master)' }, { id: A, name: 'Backend' }, { id: 'session_other', name: 'Something else' }, { id: B, name: 'Mobile app' }, { id: C, name: 'Website' }]);
   await as(B)('/notes', 'POST', { text: 'pick a colour', to: B, by: 'person' }).then((n) => as(B)(`/notes/${n.id}/state`, 'POST', { state: 'question', text: 'Blue or green?' }));
@@ -71,7 +72,9 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, DATA }) => {
   await pop.locator('.now').click();
   let told; await until(async () => (told = await say(C, { state: 'idle', said: 'x' })).compact); ok(told.compact === true && !(await say(C, { state: 'idle' })).compact, '"Compact now" reaches the session, once');
   await say(C, { state: 'idle', said: 'landing page published', compacted: { at: now - 3 * 60000, from: 298000 } });
-  ok(await until(async () => /^Compacted: 298k → 182k · \d min$/.test(await text(C))), 'and the list says what came of it: ' + await text(C));
+  ok(await until(async () => /^Compacted, it was 298k, now 182k · \d min$/.test(await text(C))), 'and the list says what came of it: ' + await text(C));
+  await say(C, { state: 'idle', compacted: { at: now - 60000, from: 298000, why: 'the sheet was not written' } });
+  ok(await until(async () => /^Not compacted: the sheet was not written/.test(await text(C))), 'or why it was not: ' + await text(C));
   await say(C, limits(97, now - 500, now - 10)); ok((await usage()).windows.find((w) => w.kind === 'five_hour').percent === 0, 'once a window is over it is not shown as full');
   clearInterval(beat);
 });

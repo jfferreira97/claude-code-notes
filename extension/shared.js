@@ -20,7 +20,8 @@ var ccn = (() => {
       if (t.state === 'compacting') return { mood: 'work', text: 'Making its conversation shorter' };
       if (t.state === 'working') return { mood: 'work', text: (t.said || 'Working') + (t.since && Date.now() - t.since > 60000 ? ' · ' + past(t.since) : '') };
       if (t.state === 'stopped') return { mood: 'stopped', text: t.until ? `Out of usage, goes on by itself at ${at(t.until)}` : 'Out of usage' };
-      if (t.compacted) return { mood: 'idle', text: `Compacted: ${Math.round(t.compacted.from / 1000)}k → ${s.tokens ? Math.round(s.tokens / 1000) + 'k' : 'short'} · ${past(t.compacted.at)}` };
+      if (t.compacted?.why) return { mood: 'idle', text: `Not compacted: ${t.compacted.why} · ${past(t.compacted.at)}` };
+      if (t.compacted) return { mood: 'idle', text: `Compacted, it was ${Math.round(t.compacted.from / 1000)}k${s.tokens < t.compacted.from ? `, now ${Math.round(s.tokens / 1000)}k` : ''} · ${past(t.compacted.at)}` };
       return t.said ? { mood: 'idle', text: t.said + (t.since ? ' · ' + past(t.since) : '') } : null;
     },
     forks: false, // can this server open forks?
