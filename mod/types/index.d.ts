@@ -7,9 +7,11 @@ export type Group = { id: string; master: string; sessions: { id: string; name: 
 export type Sheet = { of: string; name?: string; text: string; at: string | null }
 // a turn that the usage limit ended: when, when the limit is over, and the note it was working on
 export type Cut = { at: number; until: number; note?: string }
+// what the sheet has yet to tell: when something was last changed, when the last turn began, up to when the sheet tells it all
+export type Track = { changed: number; turn: number; kept: number }
 
 declare module 'claude-code' {
   interface PluginState {
-    'session-notes': { cursor: number; cut: Cut | null }
+    'session-notes': { cursor: number; cut: Cut | null; track: Track }
   }
 }

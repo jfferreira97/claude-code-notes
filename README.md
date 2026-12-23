@@ -52,7 +52,13 @@ The words are the note's own, or, for work without a note, the summary claude.ai
 
 **When the usage runs out in the middle of something,** the session says so, and goes on by itself when it is back.
 
-**The sheet.** The session writes it with its `sheet` tool, up to 8,000 characters, in `data/<session>.sheet.md`; earlier versions are kept beside it. The first line, what the session looks after and is on now, is all the other sessions see of it. A session that has a sheet, a long conversation (150,000 tokens) and nothing to do for 20 minutes brings the sheet up to date and compacts itself: it goes on from a summary and the sheet. One without a sheet is left alone.
+**The sheet.** Up to 8,000 characters, in `data/<session>.sheet.md`; earlier versions are kept beside it. The first line, what the session looks after and is on now, is all the other sessions see of it. It keeps itself up to date, so you can `/clear` whenever you like:
+
+- When the session has changed something (files, commands) and has then been left alone for 8 minutes, the whole sheet is written again: what is done or no longer true comes out. Never in the middle of the work, and not for plain questions.
+- `/clear` first puts into it what it does not have yet, also what was only said in the conversation. This takes a few seconds. If it fails, nothing is cleared and you are told why; a second `/clear` goes through.
+- A long conversation (150,000 tokens) with nothing to do for 20 minutes is compacted, and goes on from a summary and the sheet.
+
+Each time costs one request that reads the conversation, from the cache as a rule, and adds nothing to it. A session outside a group and without a sheet is left alone.
 
 **Forks.** Use *Fork* in claude.ai's own menu, on any device: it has the whole conversation, and is started by itself within about 15 seconds. Or send a note *In a new fork…*: it starts from the sheet, which is lighter, and is named after the note; a long note offers it first. Only you open forks, never a session. A fork works on the same files as its session, not on a copy. It closes when you delete or archive its conversation, or close its last finished note. Two at a time (`NOTES_FORKS_MAX`).
 

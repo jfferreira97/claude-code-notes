@@ -1,14 +1,15 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Cut, Group, Note, NoteState, Sheet } from '../types'
+import type { Cut, Group, Note, NoteState, Sheet, Track } from '../types'
 
 // Claude Code Notes, the session side. Claude keeps the notes with the `note` tool; they live on the notes server
 // (server/server.mjs), keyed by the claude.ai session id, where the Chrome extension shows them on the session's page.
 // Every few seconds this mod reads the person's changes (added, edited, closed) and puts them in Claude's context.
 // A note the person SENDS to this session is different: it starts a turn here, and Claude's answer goes back into the note.
 // The session also keeps a sheet: its memory, on one page. A new conversation, one that was summarized and every fork start from
-// it, so the conversation itself can be thrown away. One that has grown heavy brings its sheet up to date and compacts by itself.
+// it, so the conversation itself can be thrown away. The sheet follows the work by itself: when a stretch of work is over, and
+// before a /clear. A conversation that has grown heavy is compacted by itself.
 const SERVER = 'http://127.0.0.1:8260'
 const POLL_MS = 4000
 const PANE = 'session-notes'
@@ -64,7 +65,7 @@ const MARK = /(?:^|\n)\[sent note ([0-9a-f]{6})\]/
 async function pickUp($: EngineInterface) {
   const { tokens } = (await $.session.usage()).context
   const inbox = (await api($, `/inbox?tokens=${tokens ?? 0}&busy=${busy ? 1 : 0}`)) as Note[]
-  if (!inbox.some(n => !queued.has(n.id))) return tidy($, tokens ?? 0)
+  if (!inbox.some(n => !queued.has(n.id))) { await tidy($, tokens ?? 0); return keepUp($) }
   const g = await group($).catch(() => undefined)
   for (const n of inbox) {
     if (queued.has(n.id) || !n.sent) continue
@@ -82,6 +83,62 @@ async function pickUp($: EngineInterface) {
   }
 }
 
+// ---- the sheet follows the work, without anyone having to ask for it or to remember it
+// Not while the work goes on: once something was changed (a file, a command that is not read-only) and the session has then been left
+// alone for a while. And before a /clear, whatever the conversation was about. It is asked beside the conversation, not in it: one
+// request that reads the conversation from the cache and answers with the new sheet, so no turn starts and nothing is added to it.
+const QUIET_MS = 8 * 60_000
+const WORK = /^(Edit|Write|NotebookEdit|Bash|PowerShell)$/
+// when something was last changed, when the last turn began, and up to when the sheet tells it all
+const track = atom({ plugin: 'session-notes', key: 'track' } as const, { changed: 0, turn: 0, kept: 0 } as Track)
+// kept with the conversation, so that a session that is started again still knows
+const mark = ($: EngineInterface, change: (t: Track) => Track) => update($, track, change, { lasts: 'transcript' })
+const loadedAt = Date.now()
+let keeping = false
+let keepFrom = 0 // not before this: it did not work just now
+const NOTHING = 'nothing-to-fork' // the engine's word: started again, and no turn since
+const KEEP = '[bring the sheet up to date]'
+const HOW =
+  'Go through the old one line by line: what is finished, was changed since or is contradicted by something later is corrected or taken out, not left beside the new (a line that says "not committed yet" goes once it is committed). ' +
+  'Lines under "From the forks", or added at the end, are worked into the rest. Same language and same order as before: a first line with what this session looks after and what it is on now, what the person wants in their words, what is decided, ' +
+  'where the work stands with paths to files, what comes next. No diary, no secrets, at most 7000 characters.'
+// undefined: the sheet is true now, or this session keeps none; otherwise why it is not
+async function keepSheet($: EngineInterface): Promise<string | undefined> {
+  if (keeping) return 'it is being written already'
+  keeping = true
+  try {
+    const from = Date.now(), old = await sheet($)
+    if (old.of !== (await sessionId($)) || (!old.at && !(await group($)))) return undefined
+    const rows = await $.session.messages({ last: 1 }), last = Array.isArray(rows) ? rows[0] : undefined
+    const r = await $.model.fork({ prompt:
+      '(From the session-notes plugin, not from the person.) The work has stopped for now. Bring the sheet of this session up to date, so that this conversation could be thrown away this minute and a new one go on from the sheet alone. ' +
+      'You have no tools here. Answer straight away with the text of the WHOLE new sheet and nothing around it, or with the one word SAME if nothing in the old one has to change.\n\n' + HOW +
+      (last?.role === 'assistant' && last.text ? `\n\nYour last message to the person, in case you do not see it above:\n<last>\n${last.text.slice(0, 6000)}\n</last>` : '') +
+      `\n\nThe sheet as it is:\n<sheet>\n${old.text.trim() || '(none yet: write the first one)'}\n</sheet>` })
+    if (!r.isAnswered) return r.reason
+    const text = r.text.trim().replace(/^<sheet>\s*|\s*<\/sheet>$/g, '')
+    if (!/^\W*same\W*$/i.test(text)) {
+      if (text.length < 40) return 'the answer was no sheet: ' + text
+      if ((await sheet($)).at !== old.at) return 'it was changed meanwhile'
+      await api($, '/sheet', 'PUT', { text })
+    }
+    await mark($, t => ({ ...t, kept: Math.max(t.kept, from) }))
+    return undefined
+  } catch (err) { return String((err as Error)?.message ?? err) } finally { keeping = false }
+}
+async function keepUp($: EngineInterface) {
+  const now = Date.now(), t = await read($, track)
+  if (busy || keeping || tidying || squeezing || t.changed <= t.kept || now < Math.max(turnAt, loadedAt) + QUIET_MS || now < keepFrom || (await read($, cut))) return
+  keepFrom = now + 15 * 60_000 // if it does not work
+  const why = await keepSheet($)
+  if (why) $.ui.log('sheet not brought up to date: ' + why, { to: 'debug' })
+  else keepFrom = 0
+  if (why !== NOTHING || busy) return
+  const s = await sheet($)
+  if (s.at && Date.parse(s.at) > t.changed && !s.text.includes('## From the forks')) await mark($, x => ({ ...x, kept: now })) // it was written, just before the restart
+  else void $.prompt.submit({ text: `${KEEP} From the session-notes plugin: this session was started again, and its sheet does not have the last work yet. Write it now with the sheet tool (action "write", the whole sheet). ${HOW} Do no other work, and answer in one short line, in the language of the conversation.` }).catch(() => {})
+}
+
 // ---- a heavy conversation is made light while nobody is using it: first the sheet is brought up to date, then it is compacted
 // Every message sends the whole conversation again. After an hour without use it is no longer cached and costs in full, so this
 // happens well before that. Only for a session that has a sheet: without one there is nowhere to keep what matters.
@@ -90,7 +147,8 @@ const IDLE_MS = 20 * 60_000
 let busy = false
 let tidyFrom = 0 // not before this: the usage limit is on
 let workedAt = 0 // when the last turn of real work ended, or the session was started again; 0: not since it was last made light
-let tidying: { askedAt: number; workedAt?: number; turnId?: string; ready?: boolean } | undefined
+type Tidying = { askedAt: number; workedAt?: number; turnId?: string; ready?: boolean }
+let tidying: Tidying | undefined
 const TIDY = '[sheet, then compact]'
 let asked = false // on the page: now, however long it is
 let squeezing = 0 // since when a compaction is under way
@@ -106,7 +164,7 @@ async function dueAt($: EngineInterface, tokens: number): Promise<number | undef
 }
 async function tidy($: EngineInterface, tokens: number) {
   if (squeezing && Date.now() - squeezing > 5 * 60_000) kept($, 'no answer in 5 minutes')
-  if (busy || squeezing) return
+  if (busy || squeezing || keeping) return
   if (tidying?.ready) {
     tidying = undefined
     workedAt = 0
@@ -120,11 +178,16 @@ async function tidy($: EngineInterface, tokens: number) {
   const due = asked ? 0 : await dueAt($, tokens)
   if (due === undefined || Date.now() < due) return
   asked = false
-  tidying = { askedAt: Date.now(), workedAt: workedAt || undefined }
+  const now: Tidying = tidying = { askedAt: Date.now(), workedAt: workedAt || undefined }
+  const t = await read($, track)
+  const why = Math.max(t.changed, t.turn, 1) > t.kept ? await keepSheet($) : undefined
+  if (tidying !== now) return // the person is back
+  if (!why) { now.ready = true; return }
+  if (why !== NOTHING) { tidying = undefined; tidyFrom = Date.now() + 10 * 60_000; kept($, why); return }
   void $.prompt.submit({
     text: `${TIDY} This conversation has grown to ${Math.round(tokens / 1000)}k tokens and nobody is using it now, so the session-notes plugin will compact it. First bring this session's sheet up to date with ` +
       'the sheet tool (action "write", the whole sheet, also when little has changed: without it nothing is compacted): what the person decided, where the work stands, what is running and what comes next. Whatever is not in it or in the project\'s own files may be lost. ' +
-      'Take out what is finished or no longer true. Do no other work, and answer in one short line, in the language of the conversation.',
+      HOW + ' Do no other work, and answer in one short line, in the language of the conversation.',
   }).catch(() => { tidying = undefined })
 }
 
@@ -135,6 +198,7 @@ const cut = atom({ plugin: 'session-notes', key: 'cut' } as const, null as Cut |
 type Seen = { state?: 'working' | 'idle' | 'stopped'; since?: number; said?: string; needs?: string; until?: number }
 type Summary = { task_summary?: string; post_turn_summary?: { needs_action?: string; recent_action?: string; status_detail?: string; status_category?: string }; rate_limit_info?: { status?: string; resetsAt?: number } }
 let seen: Seen = {}
+let quietTurn = false // the one that is running, or the last one, is only about the sheet
 let quiet = false // the last turn was only the sheet and the compaction: nothing for the person to read
 let opened = false // claude.ai has it as opened since that turn ended
 let turnAt = 0 // when the turn that is running, or the last one, began or ended
@@ -184,7 +248,7 @@ async function tell($: EngineInterface) {
     seen = busy ? { said: s.task_summary } : { said: p?.status_detail || p?.recent_action, needs: p?.needs_action }
   }
   const back = (await api($, '/status', 'POST', {
-    ...(c && !busy ? { said: undefined } : seen), state: squeezing || (tidying && (busy || tidying.ready)) ? 'compacting' : busy ? 'working' : c ? 'stopped' : 'idle', since: turnAt || undefined, until: c && !busy ? c.until : undefined,
+    ...(c && !busy ? { said: undefined } : seen), state: squeezing || tidying ? 'compacting' : busy ? 'working' : c ? 'stopped' : 'idle', since: turnAt || undefined, until: c && !busy ? c.until : undefined,
     quiet, read: opened,
   })) as { compact?: boolean; archive?: string[]; forks?: string[] }
   if (back.compact) asked = true
@@ -252,7 +316,7 @@ const SHEET_TOOL: Parameters<EngineInterface['tool']['register']>[0] = {
   description:
     'The sheet of this session: its memory, on one page, kept outside the conversation. A new conversation, a compacted one and every fork of this session start from it, so it must be true ' +
     'and enough to go on with the work. action "read"; "write" (text: the WHOLE sheet, in place of the old one); "add" (text: one line; the only one a fork may use, on the sheet of the session it came from). ' +
-    'Write it when the person decides or changes something that lasts and when a piece of work ends, not on every turn. In the person\'s language, in this order: a first line with what this session looks after and what it is ' +
+    'It is brought up to date by itself when a stretch of work is over and before a /clear, so do not stop your work for it: write it only when the person asks, or when the plugin does. In the person\'s language, in this order: a first line with what this session looks after and what it is ' +
     'on now (the other sessions see only that line); what the person wants, in their words; what is decided; where the work stands, with paths to files instead of copies of them; what comes next. Replace what changed and take out what is ' +
     'over: never a diary. At most 8000 characters, no secrets.',
   isDeferred: false,
@@ -293,6 +357,27 @@ export const register: Register = on => {
     return next(e)
   })
 
+  on('tool.call', { tool: WORK }, async ($, e, next) => {
+    const r = await next(e)
+    if (!r.deny && !r.isReadOnly) await mark($, t => ({ ...t, changed: Date.now() })).catch(() => {})
+    return r
+  })
+  // /clear throws the conversation away: what the sheet does not have yet goes into it first. If that fails the first /clear is held
+  // back and says so; a second one goes through.
+  let heldAt = 0
+  on('session.load', async ($, e, next) => {
+    if (e.id !== undefined || e.messages?.length) return next(e)
+    const t = await read($, track)
+    if (Math.max(t.changed, t.turn) > t.kept && Date.now() - heldAt > 10 * 60_000) {
+      for (let i = 0; keeping && i < 20; i++) await $.clock.sleep(1000)
+      const why = await keepSheet($)
+      if (why) { heldAt = Date.now(); return { skip: `The sheet could not be brought up to date (${why}), so nothing was cleared. /clear again clears it anyway.` } }
+    }
+    const r = await next(e)
+    if (r.skip === undefined) { heldAt = workedAt = 0; tidying = undefined; await mark($, () => ({ changed: 0, turn: 0, kept: Date.now() })).catch(() => {}) }
+    return r
+  })
+
   // the note says "working on it" from the moment its own turn starts, and says so if that turn was cut short
   on('turn.start', async ($, e, next) => {
     const r = await next(e)
@@ -303,6 +388,8 @@ export const register: Register = on => {
     await update($, cut, () => null) // whatever starts it, the session is at work again
     if (e.text.includes(TIDY)) tidying = { askedAt: tidying?.askedAt ?? Date.now(), workedAt: tidying?.workedAt, turnId: e.turnId } // it may have been asked before a restart
     else tidying = undefined // the person is back: not now
+    quietTurn = e.text.includes(TIDY) || e.text.includes(KEEP)
+    if (!quietTurn) await mark($, t => ({ ...t, turn: turnAt })).catch(() => {})
     const id = MARK.exec(e.text)?.[1]
     turnNote = id ? { turnId: e.turnId, id } : undefined
     if (id) { queued.delete(id); await setState($, id, 'working').catch(() => {}) }
@@ -316,8 +403,8 @@ export const register: Register = on => {
     const until = e.reason === 'aborted' ? undefined : await limitHit($).catch(() => undefined)
     if (until && tidying?.turnId !== e.turnId) await update($, cut, () => ({ at: turnAt, until, note: turnNote?.turnId === e.turnId ? turnNote.id : undefined }))
     if (until) tidyFrom = until
+    quiet = quietTurn
     if (tidying?.turnId === e.turnId) {
-      quiet = true
       // compacted only if the sheet was written now, or after the last real work; if not, the conversation stays whole
       const at = (await sheet($).catch(() => undefined))?.at
       if (e.reason === 'answer' && !until && at && Date.parse(at) >= (tidying.workedAt ?? tidying.askedAt) - 1000) tidying.ready = true
@@ -379,6 +466,7 @@ export const register: Register = on => {
     try {
       if (a.action !== 'read' && !text) return { deny: 'text is required' }
       const s = (a.action === 'write' ? await api($, '/sheet', 'PUT', { text }) : a.action === 'add' ? await api($, '/sheet', 'POST', { text }) : await sheet($)) as Sheet
+      if (a.action === 'write') await mark($, t => ({ ...t, kept: Date.now() }))
       return { result: a.action === 'read' ? (s.at ? `Written ${s.at}:\n\n${s.text}` : '(no sheet yet)') : `saved (${s.text.length} characters)` }
     } catch (err) {
       return { deny: String((err as Error).message) }
@@ -402,7 +490,7 @@ export const register: Register = on => {
             'the project is the folder around it, and its files are the real ones, not a copy. Other sessions work on the same files at the same time: look at what changed before touching a file, change only what the job needs, and stage only your own changes. ' +
             'The job comes as a sent note or from the person here. When it is done, first add to the sheet (sheet tool, "add") one line with what was decided or changed that the session must know, then answer the note. ' +
             'The fork is closed after that: leave nothing running that depends on it, and nothing worth keeping only in this conversation.\n\n'
-          : 'The sheet of this session: its memory, which outlives the conversation. Trust it over a summary, and check it against the files before relying on a detail. Keep it true with the sheet tool.\n\n') +
+          : 'The sheet of this session: its memory, which outlives the conversation. Trust it over a summary, and check it against the files before relying on a detail. It is brought up to date by itself once the work stops.\n\n') +
         (s.at ? `Written ${s.at.slice(0, 16).replace('T', ' ')} UTC:\n\n${s.text.trim()}` : `("${s.name}" has no sheet yet: read the project's own files.)`) +
         (others.some(Boolean) ? '\n\nWhat the other sessions of the group are on:\n' + others.filter(Boolean).join('\n') : '')
       return { ...r, blocks: [...r.blocks, { name: 'sessionSheet', text }] }
