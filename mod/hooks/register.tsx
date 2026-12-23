@@ -60,6 +60,15 @@ const setState = ($: EngineInterface, id: string, state: NoteState, text?: strin
 // this session was off waits there and is picked up when it is back.
 const queued = new Set<string>() // handed to the session, its turn not started yet
 let turnNote: { turnId: string; id: string } | undefined
+// its turn was stopped. Often that is the person saying something more about it: then the turn that starts next goes on with the note.
+// Only when none starts within a minute was the work stopped.
+let stopped: { id: string; at: number } | undefined
+async function letGo($: EngineInterface) {
+  if (!stopped || Date.now() - stopped.at < 60_000) return
+  const { id } = stopped
+  stopped = undefined
+  if ((await list($)).find(x => x.id === id)?.sent?.state === 'working') await setState($, id, 'notdone', '(interrupted before it finished)')
+}
 // the engine puts a line of its own ("The session-notes plugin sent a message:") above a plugin's prompt
 const MARK = /(?:^|\n)\[sent note ([0-9a-f]{6})\]/
 async function pickUp($: EngineInterface) {
@@ -353,7 +362,7 @@ export const register: Register = on => {
     await $.command.register({ name: 'notes', description: 'Show this session\'s sticky notes' })
     await $.tool.register(NOTE_TOOL)
     await $.tool.register(SHEET_TOOL)
-    $.clock.every(POLL_MS, () => { relay($).catch(() => {}); keepTool($).catch(() => {}).then(() => pickUp($)).catch(() => {}); if (++ticks % 2 === 0) tell($).then(() => goOn($)).catch(() => {}); if (ticks % 3 === 0) lookAround($).catch(() => {}) })
+    $.clock.every(POLL_MS, () => { relay($).catch(() => {}); letGo($).catch(() => {}); keepTool($).catch(() => {}).then(() => pickUp($)).catch(() => {}); if (++ticks % 2 === 0) tell($).then(() => goOn($)).catch(() => {}); if (ticks % 3 === 0) lookAround($).catch(() => {}) })
     return next(e)
   })
 
@@ -392,6 +401,7 @@ export const register: Register = on => {
     if (!quietTurn) await mark($, t => ({ ...t, turn: turnAt })).catch(() => {})
     const id = MARK.exec(e.text)?.[1]
     turnNote = id ? { turnId: e.turnId, id } : undefined
+    if (stopped && !id && !quietTurn) { turnNote = { turnId: e.turnId, id: stopped.id }; stopped = undefined }
     if (id) { queued.delete(id); await setState($, id, 'working').catch(() => {}) }
     return r
   })
@@ -413,9 +423,10 @@ export const register: Register = on => {
     if (!turnNote || e.turnId !== turnNote.turnId) return r
     const { id } = turnNote
     turnNote = undefined
+    if (e.reason === 'aborted') { stopped = { id, at: Date.now() }; return r }
     if (e.reason === 'answer' || until) return r // cut by the limit: it goes on later, the note stays "working on it"
     const n = (await list($).catch(() => [])).find(x => x.id === id)
-    if (n?.sent?.state === 'working') await setState($, id, 'notdone', e.reason === 'aborted' ? '(interrupted before it finished)' : '(the turn ended with an error)').catch(() => {})
+    if (n?.sent?.state === 'working') await setState($, id, 'notdone', '(the turn ended with an error)').catch(() => {})
     return r
   })
 
