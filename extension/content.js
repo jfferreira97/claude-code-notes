@@ -78,7 +78,7 @@
     .slot.in{border:1.5px solid var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent)}
     .card.pop{animation:pop .2s cubic-bezier(.2,1.4,.4,1)}@keyframes pop{from{transform:scale(.96);opacity:.5}}
     @media (prefers-reduced-motion:reduce){.card.pop{animation:none}.slot{transition:none}}
-    .menu{position:fixed;z-index:2147483001;width:240px;max-height:50vh;overflow-y:auto;padding:5px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+    .menu{position:fixed;z-index:2147483001;width:264px;max-height:50vh;overflow-y:auto;padding:5px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);scrollbar-width:thin;scrollbar-color:var(--line) transparent}
     .menu .h{padding:4px 8px 5px;font-size:12px;color:var(--fg2)}
     .menu button{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border-radius:7px}.menu button:hover,.menu button:focus-visible{background:var(--hover);outline:none}
     .menu .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.menu .r{font-size:11px;color:var(--ph);display:flex}
