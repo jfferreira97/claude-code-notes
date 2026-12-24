@@ -23,8 +23,8 @@ var ccn = (() => {
       if (!s.online) return t.queued ? say('stopped', 'Offline', `${t.queued} note${t.queued > 1 ? 's' : ''} waiting`) : t.done ? say('done', 'Done' + past(t.done.at), t.done.text) : null;
       if (t.state === 'working') return say('work', `Working${t.since ? past(t.since) : ''}${t.queued ? `, ${t.queued} next` : ''}`, t.on);
       if (t.state === 'stopped') return say('stopped', 'Out of usage' + (t.until ? ', back ' + at(t.until) : ''));
-      if (t.done && s.id !== api.reading) return say('done', (t.done.not ? 'Not done' : 'Done') + past(t.done.at), t.done.text);
       if (t.see) return say('see', 'Went on without you', `${t.see} to check`);
+      if (t.done && s.id !== api.reading) return say('done', (t.done.not ? 'Not done' : 'Done') + past(t.done.at), t.done.text);
       return null;
     },
     reading: null, // the session the person is looking at now

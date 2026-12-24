@@ -113,8 +113,8 @@
       // a folded group still says what its threads have for the person
       if (!open && r.sid === g.master && l?.mood !== 'needs') {
         const of = (mood) => ccn.ordered(g).filter((x) => !shown.some((y) => y.sid === x.id) && ccn.line(x)?.mood === mood), [s] = of('needs'), done = of('done'), [w] = of('see');
-        if (s) l = { mood: 'needs', text: s.name + ': ' + ccn.line(s).text }; else if (!l && done.length) l = { mood: 'done', text: 'Done · ' + done.map((x) => x.name).join(', ') };
-        else if (!l && w) l = { mood: 'see', text: w.name + ': ' + ccn.line(w).text };
+        if (s) l = { mood: 'needs', text: s.name + ': ' + ccn.line(s).text }; else if (!l && w) l = { mood: 'see', text: w.name + ': ' + ccn.line(w).text };
+        else if (!l && done.length) l = { mood: 'done', text: 'Done · ' + done.map((x) => x.name).join(', ') };
       }
       if (!l || cramped > 3) continue;
       const els = chain(r);

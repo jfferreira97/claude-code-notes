@@ -21,6 +21,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID }) => {
     // ---- the list
     const row = (sid) => page.locator(`.dframe-sidebar a[href="/code/${sid}"]`).first(), text = (sid) => row(sid).getAttribute('data-ccn-line');
     ok(await until(async () => await text(A) === 'Went on without you · 1 to check' && await text(B) === 'Went on without you · 1 to check'), 'the list says who went on without the person, and how much there is to check: ' + await text(A));
+    await as(A)('/status', 'POST', { state: 'idle', since: Date.now(), said: 'round 12 is over' }); await page.waitForTimeout(5500); ok(await text(A) === 'Went on without you · 1 to check', 'also when its work is done: what it decided comes first');
     ok(await text(SID) === 'Waiting for you · Makes sense. Before I touch it, please choose:', 'and who is stopped: ' + await text(SID));
     const box = async (sid) => row(sid).boundingBox(), rows = []; for (const s of [SID, A, B, 'session_other']) rows.push(await box(s));
     ok(rows.every((r, i) => !i || r.y >= rows[i - 1].y + rows[i - 1].height) && rows.slice(0, 3).every((r) => r.height === 48) && rows[3].height === 32, 'the rows of the list make room and do not overlap: ' + rows.map((r) => r.height));
