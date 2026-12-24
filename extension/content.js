@@ -45,7 +45,7 @@
     ul li.slid{background:color-mix(in srgb,var(--fg) 9%,var(--surface));box-shadow:0 6px 18px rgba(0,0,0,.28);z-index:1}
     .under{--p:0;position:absolute;display:flex;align-items:center;padding:0 14px;border-radius:8px;overflow:hidden;font-size:12.5px;font-weight:500;font-variation-settings:var(--strong)}.under.send{--k:var(--accent)}.under.shut{--k:var(--bad);justify-content:flex-end}
     .under::before{content:'';position:absolute;inset:0;background:var(--k);opacity:calc(.06 + .2*var(--p));transition:opacity .16s}.under.armed::before{opacity:.42}
-    .under .lb{position:relative;display:flex;align-items:center;gap:7px;opacity:calc(.25 + .75*var(--p));transform:scale(calc(.8 + .2*var(--p)))}.under.shut .lb{flex-direction:row-reverse}.under.armed .lb{animation:pop .3s cubic-bezier(.2,1.6,.4,1)}
+    .under .lb{position:relative;display:flex;align-items:center;gap:7px;opacity:calc(.25 + .75*var(--p));transform:scale(calc(.8 + .2*var(--p)))}.under.shut .lb{flex-direction:row-reverse;text-align:right;line-height:1.3;white-space:nowrap}.under.armed .lb{animation:pop .3s cubic-bezier(.2,1.6,.4,1)}
     .sorting li:not(.slid){transition:transform .18s ease-out}.ref{cursor:help;text-decoration:underline dotted;text-underline-offset:3px}
     li{transition:background .12s,opacity .16s,box-shadow .16s}.dim li{opacity:.38}.dim li.asks{opacity:1}.dim li.lit{opacity:1;background:color-mix(in srgb,var(--c) 20%,var(--surface));box-shadow:0 0 0 1.5px var(--c),0 6px 20px rgba(0,0,0,.3);animation:nudge .34s cubic-bezier(.2,1.5,.4,1)}
     @keyframes nudge{0%{transform:scale(1)}45%{transform:scale(1.025)}100%{transform:scale(1)}}@media (prefers-reduced-motion:reduce){.dim li.lit{animation:none}.sorting li:not(.slid){transition:none}}
@@ -498,7 +498,7 @@
         m.preventDefault(); const d = m.clientX - x0, a = Math.abs(d), side = d > 0 ? 'send' : 'shut';
         dx = Math.sign(d) * (a < far ? a : Math.min(far + (a - far) * .4, W * .6)); // past the point it gets heavier
         li.style.transform = `translateX(${dx}px) rotate(${(dx / W * 1.6).toFixed(2)}deg)`; under.style.setProperty('--p', Math.min(1, a / far).toFixed(3));
-        if (!under.classList.contains(side)) under.innerHTML = `<span class="lb">${d > 0 ? PLANE + 'Send' : CROSS + (endsFork(n) ? 'Close it and its fork' : 'Close')}</span>`;
+        if (!under.classList.contains(side)) under.innerHTML = `<span class="lb">${d > 0 ? PLANE + 'Send' : CROSS + (endsFork(n) ? '<span>Close it<br>and its fork</span>' : 'Close')}</span>`;
         under.className = `under ${side}${a >= far ? ' armed' : ''}`;
       };
       move(first);
