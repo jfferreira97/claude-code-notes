@@ -25,7 +25,7 @@
 // GET    /config                                   -> { forks, max }   forks need NOTES_FORK_CMD, see README
 // GET    /s/:sid/events?after=N                    -> { events: [{ n, at, kind, note, before }], last }
 //
-// POST   /s/:sid/status  { state, since, said, needs, until, quiet, read, background }   what its mod says of the session
+// POST   /s/:sid/status  { state, since, from, said, needs, until, quiet, read, background, spoke, blocked }   what its mod says of the session
 // POST   /s/:sid/seen                              -> { ok }   the person looked at the session
 // GET    /groups                                   -> [{ id, master, sessions: [{ id, name, online }] }]
 // PUT    /groups/:id              { master, sessions: [{ id, name }] }   (id "new" makes one) -> group
@@ -113,24 +113,34 @@ const status = new Map();
 const compactNow = new Set(), toArchive = new Map(); // asked on the page: given to the session's mod with its next word
 
 // what the person has not seen yet: when the last work of each session ended, and when they last looked at it or wrote in it
-const READ = join(DATA, 'read.index.json'), read = { from: Date.now(), seen: {}, ended: {}, ...readJson(READ, {}) };
-const look = (sid) => { read.seen[sid] = Date.now(); writeJson(READ, read); };
+const READ = join(DATA, 'read.index.json'), read = { from: Date.now(), seen: {}, ended: {}, owed: {}, settled: {}, ...readJson(READ, {}) };
+// Asked in the conversation, it waits for the person until they write there: the next turn is often not theirs (a round on a
+// schedule, another session), and claude.ai's summary then speaks only of that one. Once such a turn has gone by, opening the
+// session is enough: they have seen it, and nothing stays on for ever. What was asked in a note is said by the note.
+const look = (sid) => { read.seen[sid] = Date.now(); if (read.owed[sid]?.at < status.get(sid)?.since) delete read.owed[sid]; writeJson(READ, read); };
+const asksNoMore = (n) => { if (n?.sent?.state === 'question') { read.settled[n.sent.to] = Date.now(); writeJson(READ, read); } }; // answered or closed: nothing waits there any more
+function owes(sid, s, spoke) {
+  const was = read.owed[sid], asked = every().some((n) => n.sent?.to === sid && n.sent.state === 'question' && Date.parse(n.sent.thread.findLast((t) => t.by === 'claude')?.at || n.sent.at) >= (s.from || 0));
+  let owed = was && spoke > was.at ? undefined : was;
+  if (s.state === 'idle' && s.needs && s.since && !asked && s.since > spoke && s.since > (read.settled[sid] || 0) && owed?.at !== s.since) owed = { at: s.since, text: s.needs };
+  if (owed !== was) { if (owed) read.owed[sid] = owed; else delete read.owed[sid]; writeJson(READ, read); }
+}
 const oneLine = (x) => clean(x).replace(/\s+/g, ' ').slice(0, 200) || undefined;
 const OVER = ['done', 'notdone'];
 function statusOf(sid) {
   const failed = member(sid)?.failed; // a fork that no machine took
   if (failed) return { state: 'idle', needs: 'it did not start: ' + failed };
-  const { state = 'idle', since, said, needs, until, background } = status.get(sid) || {};
+  const { state = 'idle', since, said, until, background, blocked, needs = read.owed[sid]?.text } = status.get(sid) || {};
   const mine = every().filter((n) => n.sent?.to === sid), of = (s) => mine.find((n) => n.sent.state === s);
   const word = (n) => n?.sent.thread.findLast((t) => t.by === 'claude'), at = (n) => (OVER.includes(n.sent.state) ? Date.parse(word(n)?.at) || 0 : 0);
   const job = (n) => { const [a, ...more] = (n?.text || '').split('\n'); return oneLine(more.length && a.trim() === member(sid)?.name ? more.join(' ') : n?.text || ''); }; // a fork is named after the first line: not said twice
   const ask = of('question'), queued = mine.filter((n) => ['sent', 'received'].includes(n.sent.state)).length;
-  const out = { state, since, needs, until, background: background || undefined, queued: queued || undefined, ask: ask && oneLine(word(ask)?.text || ask.text), on: state === 'working' ? job(of('working')) || said : undefined };
+  const out = { state, since, needs, until, background: background || undefined, queued: queued || undefined, ask: ask ? oneLine(word(ask)?.text || ask.text) : blocked, on: state === 'working' ? job(of('working')) || said : undefined };
   out.see = load(sid).filter((n) => n.see && !n.sent).flatMap((n) => n.points || [{}]).filter((p) => !p.answer).length || undefined;
   // done and not looked at yet: the note it was for says best what it was, else claude.ai's own words
   const ended = read.ended[sid], end = Math.max(ended?.at || 0, ...mine.map(at));
   if (state === 'idle' && end > (read.seen[sid] || read.from)) {
-    const note = mine.find((n) => at(n) && end - at(n) < 120_000);
+    const note = mine.filter((n) => at(n) && (ended?.from && end === ended.at ? at(n) >= ended.from : end - at(n) < 120_000)).sort((a, b) => at(b) - at(a))[0];
     out.done = { at: end, text: note ? job(note) : ended?.said, not: note?.sent.state === 'notdone' || undefined };
   }
   return out;
@@ -138,10 +148,11 @@ function statusOf(sid) {
 async function statusRoute(req, res, sid) {
   if (req.method !== 'POST') return send(res, 405, { error: 'method' });
   const b = await body(req), num = (n) => (Number.isFinite(n) ? n : undefined);
-  const s = { state: ['working', 'stopped', 'compacting'].includes(b.state) ? b.state : 'idle', since: num(b.since), said: oneLine(b.said), needs: oneLine(b.needs), until: num(b.until), background: num(b.background) };
+  const s = { state: ['working', 'stopped', 'compacting'].includes(b.state) ? b.state : 'idle', since: num(b.since), said: oneLine(b.said), needs: oneLine(b.needs), until: num(b.until), background: num(b.background), from: num(b.from), blocked: oneLine(b.blocked) };
+  if (num(b.spoke) !== undefined) { owes(sid, s, b.spoke); delete s.needs; } // a mod from before this says only what it needs now
   status.set(sid, s);
   const was = read.ended[sid];
-  if (s.state === 'idle' && s.since && !b.quiet && (was?.at !== s.since || (s.said && s.said !== was.said))) { read.ended[sid] = { at: s.since, said: s.said }; writeJson(READ, read); }
+  if (s.state === 'idle' && s.since && !b.quiet && (was?.at !== s.since || (s.said && s.said !== was.said))) { read.ended[sid] = { at: s.since, said: s.said, from: s.from }; writeJson(READ, read); }
   if (b.read && statusOf(sid).done) look(sid); // claude.ai says it was opened, here or on another device
   // its forks that are not running: the mod can ask claude.ai whether they still exist
   const forks = (groups.find((g) => g.sessions.some((x) => x.id === sid))?.sessions || []).filter((x) => x.fork?.of === sid && !x.opening && !online(x.id)).map((x) => x.id);
@@ -335,7 +346,7 @@ async function pageRoute(req, res) {
 }
 
 async function noteAction(req, res, owner, i, action) {
-  const b = await body(req), notes = load(owner), note = notes[i];
+  const b = await body(req), notes = load(owner), note = notes[i], before = structuredClone(note);
   if (action === 'send') {
     if (!SID.test(b.to || '')) return send(res, 400, { error: 'to' });
     if (b.to !== owner && !inGroups(b.to)) return send(res, 400, { error: 'that session is in no group' });
@@ -363,6 +374,7 @@ async function noteAction(req, res, owner, i, action) {
       if (asks) { note.sent.thread.push(said); note.sent.state = 'sent'; } else note.sent = { to: owner, by: 'person', state: 'sent', at: now(), thread: [said] };
     } else if (agreed(note)) log(owner, 'agreed', note, 'person');
   } else return send(res, 404, { error: 'not found' });
+  if (note.sent?.state !== 'question') asksNoMore(before);
   save(owner, notes);
   send(res, 200, note);
 }
@@ -430,7 +442,7 @@ createServer(async (req, res) => {
     return send(res, 200, notes[i]);
   }
   if (req.method === 'DELETE') {
-    const [gone] = notes.splice(i, 1);
+    const [gone] = notes.splice(i, 1); asksNoMore(gone);
     if (url.searchParams.get('by') !== 'claude' && OVER.includes(gone.sent?.state)) look(gone.sent.to); // its answer was read
     save(owner, notes); if (!['sent', 'done'].includes(gone.sent?.state)) log(hears(owner, gone), 'closed', gone, url.searchParams.get('by'));
     if (OPEN.includes(gone.sent?.state)) stopWaiting(gone.id, 'which was closed before it was done');

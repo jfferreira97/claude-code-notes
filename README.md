@@ -52,7 +52,7 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 | In the list | Means |
 |---|---|
 | Went on without you · 1 to check (violet) | it took something for granted and works on: a note says what, and why |
-| Waiting for you · … (amber) | it waits for you: a question in a note, or a decision |
+| Waiting for you · … (amber) | it waits for you: a question, a choice to pick, or a permission. It stays until you answer; if the session has worked on since, opening it is enough |
 | Done 12 min · … (bold) | it finished, and you have not opened it since. Opening it, here or on another device, or closing the note, takes the line away |
 | Working 4 min, 2 next · … | the note it is on, and how many wait behind it |
 | Out of usage, back 02:03 | it goes on by itself then |

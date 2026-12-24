@@ -230,19 +230,21 @@ async function tidy($: EngineInterface, tokens: number) {
 // The words are claude.ai's own summary of the session (get_session), so this costs nothing of the plan.
 // A turn that the usage limit cut is taken up again when the limit is over, so that nobody has to come back to say "go on".
 const cut = atom({ plugin: 'session-notes', key: 'cut' } as const, null as Cut | null)
-type Seen = { state?: 'working' | 'idle' | 'stopped'; since?: number; said?: string; needs?: string; until?: number }
-type Summary = { task_summary?: string; post_turn_summary?: { needs_action?: string; recent_action?: string; status_detail?: string; status_category?: string }; rate_limit_info?: { status?: string; resetsAt?: number } }
+type Seen = { blocked?: string; state?: 'working' | 'idle' | 'stopped'; since?: number; said?: string; needs?: string; until?: number }
+type Summary = { session_status?: string; task_summary?: string; post_turn_summary?: { needs_action?: string; recent_action?: string; status_detail?: string; status_category?: string }; rate_limit_info?: { status?: string; resetsAt?: number } }
 let seen: Seen = {}
 let quietTurn = false // the one that is running, or the last one, is only about the sheet
 let quiet = false // the last turn was only the sheet and the compaction: nothing for the person to read
 let opened = false // claude.ai has it as opened since that turn ended
 let turnAt = 0 // when the turn that is running, or the last one, began or ended
+let from = 0 // when the last turn that is over had begun
+let spoke = 0 // when the person last wrote in the conversation: only that answers what was asked there
 let looks = 0 // how often the summary was read since then
 let lookAt = 0
 async function summary($: EngineInterface): Promise<Summary> {
   const r = await $.mcp.call('claude-code-remote', 'get_session', {})
-  const s = (JSON.parse((r.content ?? []).map(c => ('text' in c ? String(c.text) : '')).join('')) as { ccr?: { external_metadata?: Summary } }).ccr?.external_metadata
-  return s ?? {}
+  const s = (JSON.parse((r.content ?? []).map(c => ('text' in c ? String(c.text) : '')).join('')) as { ccr?: { session_status?: string; external_metadata?: Summary } }).ccr
+  return { ...s?.external_metadata, session_status: s?.session_status }
 }
 // A fork made from claude.ai's own menu waits, in this session's environment, for a machine to take it, and this session's host
 // serves only this one: the notes server is told, and starts it. Seen from here, so it also works for one made on the phone.
@@ -280,11 +282,13 @@ async function tell($: EngineInterface) {
   if (now >= lookAt) {
     lookAt = now + (busy ? 20_000 : [8_000, 20_000, 60_000][looks++] ?? 15 * 60_000)
     const s = await summary($).catch((): Summary => ({})), p = s.post_turn_summary
-    seen = busy ? { said: s.task_summary } : { said: p?.status_detail || p?.recent_action, needs: p?.needs_action }
+    // in the middle of a turn, it can stand still until the person picks an answer or allows something
+    const halt = busy && s.session_status === 'SESSION_STATUS_REQUIRES_ACTION'
+    seen = busy ? { said: s.task_summary, blocked: halt ? (/AskUserQuestion/.test(p?.needs_action ?? '') && s.task_summary) || (p?.status_detail || p?.needs_action || 'your permission').replace(/^Waiting on permission: /, 'allow ') : undefined } : { said: p?.status_detail || p?.recent_action, needs: p?.needs_action }
   }
   const back = (await api($, '/status', 'POST', {
     ...(c && !busy ? { said: undefined } : seen), state: squeezing || tidying ? 'compacting' : busy ? 'working' : c ? 'stopped' : 'idle', since: turnAt || undefined, until: c && !busy ? c.until : undefined,
-    quiet, read: opened, background: working,
+    quiet, read: opened, background: working, spoke, from: busy ? undefined : from || undefined,
   })) as { compact?: boolean; archive?: string[]; forks?: string[] }
   if (back.compact) asked = true
   gone = back.forks ?? []
@@ -398,7 +402,7 @@ export const register: Register = on => {
     await $.command.register({ name: 'notes', description: 'Show this session\'s sticky notes' })
     await $.tool.register(NOTE_TOOL)
     await $.tool.register(SHEET_TOOL)
-    $.clock.every(POLL_MS, () => { relay($).catch(() => {}); letGo($).catch(() => {}); keepTool($).catch(() => {}).then(() => pickUp($)).catch(() => {}); if (++ticks % 2 === 0) tell($).then(() => goOn($)).catch(() => {}); if (ticks % 3 === 0) lookAround($).catch(() => {}); if (ticks % 5 === 0) unanswered($).catch(() => {}) })
+    $.clock.every(POLL_MS, () => { relay($).catch(() => {}); letGo($).catch(() => {}); keepTool($).catch(() => {}).then(() => pickUp($)).catch(() => {}); if (++ticks % 2 === 0) tell($).then(() => goOn($)).catch(() => {}); if (ticks % 15 === 0) lookAround($).catch(() => {}); if (ticks % 5 === 0) unanswered($).catch(() => {}) })
     return next(e)
   })
 
@@ -419,10 +423,16 @@ export const register: Register = on => {
       if (why) { heldAt = Date.now(); return { skip: `The sheet could not be brought up to date (${why}), so nothing was cleared. /clear again clears it anyway.` } }
     }
     const r = await next(e)
-    if (r.skip === undefined) { heldAt = workedAt = 0; tidying = undefined; await mark($, () => ({ changed: 0, turn: 0, kept: Date.now() })).catch(() => {}) }
+    if (r.skip === undefined) { heldAt = workedAt = 0; spoke = Date.now(); // what was asked there is gone too
+      tidying = undefined; await mark($, () => ({ changed: 0, turn: 0, kept: Date.now() })).catch(() => {}) }
     return r
   })
 
+  on('prompt.submit', async ($, e, next) => {
+    // what another session or a schedule sends can come as "unclassified": not the person
+    if (!e.command && ['composer', 'bridge', 'sdk', 'slack-ping'].includes(e.origin.kind)) spoke = Date.now()
+    return next(e)
+  })
   // the note says "working on it" from the moment its own turn starts, and says so if that turn was cut short
   on('turn.start', async ($, e, next) => {
     const r = await next(e)
@@ -450,6 +460,7 @@ export const register: Register = on => {
     const r = await next(e)
     if (e.agentId !== undefined) return r
     busy = false
+    from = turnAt
     turnAt = Date.now(); lookAt = turnAt + 8_000; looks = 0; seen = {}
     const until = e.reason === 'aborted' ? undefined : await limitHit($).catch(() => undefined)
     if (until && tidying?.turnId !== e.turnId) await update($, cut, () => ({ at: turnAt, until, note: turnNote?.turnId === e.turnId ? turnNote.id : undefined }))
