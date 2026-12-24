@@ -25,7 +25,7 @@
 // GET    /config                                   -> { forks, max }   forks need NOTES_FORK_CMD, see README
 // GET    /s/:sid/events?after=N                    -> { events: [{ n, at, kind, note, before }], last }
 //
-// POST   /s/:sid/status  { state, since, said, needs, until, quiet, read }   what its mod says of the session
+// POST   /s/:sid/status  { state, since, said, needs, until, quiet, read, background }   what its mod says of the session
 // POST   /s/:sid/seen                              -> { ok }   the person looked at the session
 // GET    /groups                                   -> [{ id, master, sessions: [{ id, name, online }] }]
 // PUT    /groups/:id              { master, sessions: [{ id, name }] }   (id "new" makes one) -> group
@@ -120,12 +120,12 @@ const OVER = ['done', 'notdone'];
 function statusOf(sid) {
   const failed = member(sid)?.failed; // a fork that no machine took
   if (failed) return { state: 'idle', needs: 'it did not start: ' + failed };
-  const { state = 'idle', since, said, needs, until } = status.get(sid) || {};
+  const { state = 'idle', since, said, needs, until, background } = status.get(sid) || {};
   const mine = every().filter((n) => n.sent?.to === sid), of = (s) => mine.find((n) => n.sent.state === s);
   const word = (n) => n?.sent.thread.findLast((t) => t.by === 'claude'), at = (n) => (OVER.includes(n.sent.state) ? Date.parse(word(n)?.at) || 0 : 0);
   const job = (n) => { const [a, ...more] = (n?.text || '').split('\n'); return oneLine(more.length && a.trim() === member(sid)?.name ? more.join(' ') : n?.text || ''); }; // a fork is named after the first line: not said twice
   const ask = of('question'), queued = mine.filter((n) => ['sent', 'received'].includes(n.sent.state)).length;
-  const out = { state, since, needs, until, queued: queued || undefined, ask: ask && oneLine(word(ask)?.text || ask.text), on: state === 'working' ? job(of('working')) || said : undefined };
+  const out = { state, since, needs, until, background: background || undefined, queued: queued || undefined, ask: ask && oneLine(word(ask)?.text || ask.text), on: state === 'working' ? job(of('working')) || said : undefined };
   out.see = load(sid).filter((n) => n.see && !n.sent).flatMap((n) => n.points || [{}]).filter((p) => !p.answer).length || undefined;
   // done and not looked at yet: the note it was for says best what it was, else claude.ai's own words
   const ended = read.ended[sid], end = Math.max(ended?.at || 0, ...mine.map(at));
@@ -138,7 +138,7 @@ function statusOf(sid) {
 async function statusRoute(req, res, sid) {
   if (req.method !== 'POST') return send(res, 405, { error: 'method' });
   const b = await body(req), num = (n) => (Number.isFinite(n) ? n : undefined);
-  const s = { state: ['working', 'stopped', 'compacting'].includes(b.state) ? b.state : 'idle', since: num(b.since), said: oneLine(b.said), needs: oneLine(b.needs), until: num(b.until) };
+  const s = { state: ['working', 'stopped', 'compacting'].includes(b.state) ? b.state : 'idle', since: num(b.since), said: oneLine(b.said), needs: oneLine(b.needs), until: num(b.until), background: num(b.background) };
   status.set(sid, s);
   const was = read.ended[sid];
   if (s.state === 'idle' && s.since && !b.quiet && (was?.at !== s.since || (s.said && s.said !== was.said))) { read.ended[sid] = { at: s.since, said: s.said }; writeJson(READ, read); }

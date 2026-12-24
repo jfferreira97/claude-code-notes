@@ -284,7 +284,7 @@ async function tell($: EngineInterface) {
   }
   const back = (await api($, '/status', 'POST', {
     ...(c && !busy ? { said: undefined } : seen), state: squeezing || tidying ? 'compacting' : busy ? 'working' : c ? 'stopped' : 'idle', since: turnAt || undefined, until: c && !busy ? c.until : undefined,
-    quiet, read: opened,
+    quiet, read: opened, background: working,
   })) as { compact?: boolean; archive?: string[]; forks?: string[] }
   if (back.compact) asked = true
   gone = back.forks ?? []
