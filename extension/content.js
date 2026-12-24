@@ -62,6 +62,14 @@
     .ask button,.undo button{padding:3px 8px;border-radius:6px;font-weight:500;font-variation-settings:var(--strong)}.ask button:hover,.undo button:hover{background:var(--hover)}.ask .yes{color:var(--bad)}
     .sent{margin-top:6px;font-size:12.5px;line-height:17px}
     li.to-sent,li.to-received{--c:var(--fg2)}li.to-working{--c:var(--accent)}li.to-done{--c:var(--good)}li.to-question{--c:var(--warn)}li.to-notdone{--c:var(--bad)}
+    .card{--see:color-mix(in srgb,#8a5cf6 74%,var(--fg))}li.see{--c:var(--see)}li.see.sure{--c:var(--good)}
+    .lead{color:var(--fg);font-weight:500;font-variation-settings:var(--strong)}.rest{display:block;margin-top:2px;color:var(--fg2)}.st.s2{display:block;margin-top:6px;font-size:12px;line-height:17px;font-weight:500;font-variation-settings:var(--strong);color:var(--c)}
+    .pts{display:grid;gap:12px;margin-top:8px;font-size:12.5px;line-height:17px;cursor:default}.pts.many .pt{padding-left:16px;position:relative}.pt .no{position:absolute;left:0;top:0;color:var(--c);font-weight:500;font-variation-settings:var(--strong)}.pt .q{overflow-wrap:anywhere;user-select:text}.pt .q.old .lead{color:var(--fg2);font-weight:400}
+    /* the buttons and the person's own words share a line where there is room */
+    .bs{display:flex;flex-wrap:wrap;gap:6px}.pt .q + .bs{margin-top:6px}.bs button{max-width:100%;padding:5px 11px;border-radius:8px;line-height:17px;font-weight:500;font-variation-settings:var(--strong);overflow-wrap:anywhere;background:color-mix(in srgb,var(--fg) 8%,transparent);transition:background .12s}.bs button:hover{background:color-mix(in srgb,var(--fg) 15%,transparent)}
+    .bs .main{color:var(--c);background:color-mix(in srgb,var(--c) 18%,transparent)}.bs .main:hover{background:color-mix(in srgb,var(--c) 30%,transparent)}
+    .bs .field{flex:1 1 130px;min-width:0;border-radius:8px;margin:0}.bs textarea{padding:4px 9px;line-height:17px}
+    .pt .a{color:var(--good);font-weight:500;font-variation-settings:var(--strong);overflow-wrap:anywhere}.pt .a.me{color:var(--fg)}.pt .a + .chg{margin-left:8px}
     .sent .st{font-size:12px;font-weight:500;font-variation-settings:var(--strong);color:var(--c)}
     .sent .say{cursor:text;margin-top:3px;white-space:pre-wrap;overflow-wrap:anywhere}.sent .say.me,.sent .say.chk{color:var(--fg2)}
     .field{border:1px solid var(--line);border-radius:10px;background:var(--fill)}.field:focus-within{border-color:color-mix(in srgb,var(--fg) 30%,transparent)}
@@ -147,7 +155,7 @@
   const TURN = { question: 0, done: 1, notdone: 1, working: 2, received: 3, sent: 3 };
   // once the person has moved one, the order is theirs: a note that came later stands after the one it would have followed
   const shown = () => {
-    const own = notes.filter((n) => !closing.has(n.id)).sort((a, b) => (TURN[a.sent?.state] ?? 4) - (TURN[b.sent?.state] ?? 4)), out = own.filter((n) => n.pos != null).sort((a, b) => a.pos - b.pos);
+    const turn = (n) => TURN[n.sent?.state] ?? (n.see ? 1 : 4), own = notes.filter((n) => !closing.has(n.id) && !(sure(n) && n.points.every((p) => Date.now() - Date.parse(p.answer.at) > 600_000))).sort((a, b) => turn(a) - turn(b)), out = own.filter((n) => n.pos != null).sort((a, b) => a.pos - b.pos);
     if (out.length) own.forEach((n, i) => { if (n.pos == null) out.splice(out.indexOf(own[i - 1]) + 1, 0, n); });
     return out.length ? out : own;
   };
@@ -193,19 +201,33 @@
     if (s?.opening && n.sent.state === 'sent') return 'opening the fork…';
     if (n.sent.held) return `waiting until #${n.sent.after} is done`;
     if (q && s?.online) return `in the queue, ${q} before it`;
-    return { sent: s && !s.online ? 'waiting, the session is offline' : 'sent', received: 'in the queue', working: 'working on it', done: 'done ✓', question: 'needs your answer', notdone: 'not done' }[n.sent.state] || n.sent.state;
+    return { sent: s && !s.online ? 'waiting, the session is offline' : 'sent', received: 'in the queue', working: 'working on it', done: 'done ✓', question: 'stopped until you answer' + (n.points?.length > 1 ? `, ${n.points.filter((p) => !p.answer).length} to go` : ''), notdone: 'not done' }[n.sent.state] || n.sent.state;
   };
   // the last note of a fork, done: closing it closes the fork (the server does it)
   const endsFork = (n) => n.sent?.state === 'done' && ccn.forks && !!ccn.groupOf(n.sent.to)?.sessions.find((s) => s.id === n.sent.to)?.fork && notes.filter((x) => x.sent?.to === n.sent.to).length === 1;
   function sentHtml(n) {
-    const s = n.sent, me = s.to === sid, ask = s.state === 'question' || replying.has(n.id);
+    const s = n.sent, me = s.to === sid, ask = (s.state === 'question' && !n.points) || replying.has(n.id);
     const fork = ccn.groupOf(s.to)?.sessions.find((x) => x.id === s.to)?.fork; // a fork is called after its note: saying it again helps nobody
     const name = esc(fork ? 'fork of ' + ccn.nameOf(fork.of) : ccn.groupOf(s.to) ? ccn.nameOf(s.to) : s.name || ccn.nameOf(s.to));
     const where = !me || ccn.groupOf(sid) ? (me || !ccn.groupOf(s.to) ? '→ ' + name : `<button class="to-s" data-open="${s.to}" title="Open this conversation">→ ${name}</button>`) + ' · ' : ''; // the same words on the page of every session of the group
-    return `<div class="sent ${s.state}"><span class="st">${where}${s.held ? `<span class="ref" title="Shows the note it waits for">${esc(stateOf(n))}</span>` : esc(stateOf(n))}</span>${s.thread.map((t) => `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? '' : 'you: '}${esc(t.text)}</div>${t.checked ? `<div class="say chk"><b>Checked:</b> ${esc(t.checked)}</div>` : ''}`).join('')}${ask
+    return `<div class="sent ${s.state}"><span class="st">${where}${s.held ? `<span class="ref" title="Shows the note it waits for">${esc(stateOf(n))}</span>` : esc(stateOf(n))}</span>${s.thread.map((t) => t.points && n.points ? pointsHtml(n) : `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? '' : 'you: '}${esc(t.text)}</div>${t.checked ? `<div class="say chk"><b>Checked:</b> ${esc(t.checked)}</div>` : ''}`).join('')}${ask
       ? '<div class="field"><textarea class="reply" rows="1" maxlength="4000" placeholder="Answer, Enter sends"></textarea></div>'
       : ['done', 'notdone'].includes(s.state) ? '<div><button class="more lnk">Reply</button></div>' : ''}</div>`;
   }
+  // what waits for a word of the person: one thing or several, each with the buttons the session found fitting, and always room for
+  // their own words. An answered one folds to a line, so what is left stands out.
+  const saying = new Map(); // note id + ':' + point -> what is being typed there
+  // the first line says what it is about, the rest why
+  const twoTone = (text) => { const [a, ...b] = text.split('\n'), rest = b.join('\n').trim(); return `<span class="lead">${esc(a)}</span>${rest ? `<span class="rest">${esc(rest)}</span>` : ''}`; };
+  const buttonsOf = (n, p) => p.choices || (n.see ? ['Agree'] : []);
+  function pointsHtml(n) {
+    const open = n.see ? !n.sent : n.sent?.state === 'question', many = n.points.length > 1;
+    return `<div class="pts${many ? ' many' : ''}">${n.points.map((p, i) => { const bs = buttonsOf(n, p), a = p.answer, own = a && !bs.includes(a.text); return `<div class="pt" data-i="${i}">${many ? `<span class="no">${i + 1}</span>` : ''}${p.text ? `<div class="q${open ? '' : ' old'}">${twoTone(p.text)}</div>` : ''}${a && open && n.see && !many ? '<button class="chg lnk">Change</button>' : a
+      ? `<div><span class="a${own && n.see ? ' me' : ''}">${own && n.see ? 'you: ' : '✓ '}${esc(a.text)}</span>${open ? '<button class="chg lnk">Change</button>' : ''}</div>`
+      : open ? `<div class="bs">${bs.map((c, k) => `<button class="${k ? '' : 'main'}" data-say="${esc(c)}">${esc(c)}</button>`).join('')}<div class="field"><textarea class="own-t" rows="1" maxlength="4000" placeholder="${n.see ? 'If not, write' : bs.length ? 'Or write' : 'Your answer'}"></textarea></div></div>` : ''}</div>`; }).join('')}</div>`;
+  }
+  const sure = (n) => n.see && !n.sent && n.points.every((p) => p.answer);
+  const seeHtml = (n) => `<span class="st s2">${ccn.groupOf(sid) ? `<button class="to-s" data-open="${n.from || sid}" title="Open this conversation">${esc(ccn.nameOf(n.from || sid))}</button> · ` : ''}${sure(n) ? 'you agreed ✓' : 'went on, check when you can'}</span>`;
   const closeTos = () => { tos.innerHTML = ''; root.querySelectorAll('.on').forEach((b) => { if (!b.classList.contains('mic')) b.classList.remove('on'); }); };
   // below the button, or above it where there is no room, and never past the edge of the window, also when its text arrives later
   function under(m, r) {
@@ -304,8 +326,8 @@
     }
     if (!changed && (editing || busy || typing)) return; // never redraw under the person's typing, dragging or resizing
     const dock = is === 'dock', shut = dock && !open;
-    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + n.sent.state : ''}"><div class="txt" title="Double-click to edit. Drag right to send, left to close, up or down to move">${esc(n.text)}</div><button class="exp lnk" hidden>${full.has(n.id) ? 'Show less' : 'Show more'}</button>
-      <div class="meta"><span title="${esc(ccn.groupOf(sid) ? 'Written in ' + ccn.nameOf(n.from || sid) : '')}">${n.by === 'claude' ? 'Claude' : 'you'}</span><span>${when(n.at)}</span><span class="nid" title="Click to copy">#${n.id}</span>${ccn.groupOf(sid) && !n.sent ? '<span class="free">not assigned</span>' : ''}</div>${n.sent ? sentHtml(n) : ''}${asking === n.id
+    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + n.sent.state : n.see ? 'see' + (sure(n) ? ' sure' : '') : ''}"><div class="txt" title="Double-click to edit. Drag right to send, left to close, up or down to move">${n.see ? twoTone(n.text) : esc(n.text)}</div><button class="exp lnk" hidden>${full.has(n.id) ? 'Show less' : 'Show more'}</button>
+      <div class="meta"><span title="${esc(ccn.groupOf(sid) ? 'Written in ' + ccn.nameOf(n.from || sid) : '')}">${n.by === 'claude' ? 'Claude' : 'you'}</span><span>${when(n.at)}</span><span class="nid" title="Click to copy">#${n.id}</span>${ccn.groupOf(sid) && !n.sent && !n.see ? '<span class="free">not assigned</span>' : ''}</div>${n.see && !n.sent ? seeHtml(n) : ''}${n.sent ? sentHtml(n) : ''}${n.points && !n.sent?.thread.some((t) => t.points) ? pointsHtml(n) : ''}${asking === n.id
       ? `<div class="ask">${endsFork(n) ? 'Close it and its fork?' : 'Close?'} <button class="yes">Yes</button><button class="no">No</button></div>`
       : `<div class="acts"><button class="ib go" title="${n.sent ? 'Send again, or to another session' : 'Send to a session'}" aria-label="Send this note to a session">${PLANE}</button><button class="ib x" title="Close this note" aria-label="Close this note">${CROSS}</button></div>`}</li>`;
     const count = shown().length, title = `Notes${count ? ` <b>${count}</b>` : ''}`;
@@ -366,6 +388,16 @@
           lastHtml = ''; draw();
         };
       }
+      li.querySelectorAll('.pt').forEach((el) => {
+        const i = +el.dataset.i, key = id + ':' + i, say = (text) => { typing = false; saying.delete(key); return tell(`/s/${sid}/notes/${id}/point`, 'POST', { i, text }).then(() => { lastHtml = ''; draw(); }); };
+        el.querySelectorAll('[data-say]').forEach((b) => { b.onclick = () => say(b.dataset.say); });
+        const chg = el.querySelector('.chg'); if (chg) chg.onclick = () => say('');
+        const t = el.querySelector('.own-t'); if (!t) return;
+        const fit = () => { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight + 2, 160) + 'px'; };
+        t.value = saying.get(key) || ''; fit(); t.onfocus = () => { typing = true; }; t.onblur = () => { typing = false; }; t.oninput = () => { saying.set(key, t.value); fit(); };
+        t.onkeypress = t.onkeyup = (e) => e.stopPropagation();
+        t.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') t.blur(); if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return; e.preventDefault(); if (t.value.trim()) say(t.value.trim()); };
+      });
       // the note this one waits for stands out while the mouse is on those words
       const ref = li.querySelector('.ref'), it = ref && [...card.querySelectorAll('li')].find((x) => x.dataset.id === n.sent.after);
       if (it) {
@@ -394,6 +426,7 @@
         finishEdit = done;
       };
     });
+    if (list) list.scrollTop = keepScroll; // again: the boxes in the notes have their height only now, and it crept a little each time
     card.querySelectorAll('.undo').forEach((u) => {
       u.querySelector('button').onclick = () => { const c = closing.get(u.dataset.id); if (c) { clearTimeout(c.timer); closing.delete(u.dataset.id); } draw(); };
     });
@@ -657,7 +690,7 @@
     const m = location.pathname.match(/\/code\/(session_[A-Za-z0-9]+)/);
     const next = m ? m[1] : null;
     if (next === sid) return;
-    sid = next; notes = []; err = ''; editing = null; draft = ''; draftSel = null; typing = false; loaded = false; asking = null; closing.clear(); replies.clear(); replying.clear(); full.clear(); closeTos(); peek = false;
+    sid = next; notes = []; err = ''; editing = null; draft = ''; draftSel = null; typing = false; loaded = false; asking = null; closing.clear(); replies.clear(); replying.clear(); saying.clear(); full.clear(); closeTos(); peek = false;
     clearInterval(timer);
     if (sid) { refresh(); timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS); } else draw();
   }

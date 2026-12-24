@@ -10,20 +10,21 @@ var ccn = (() => {
   const api = {
     call,
     groups: [],
-    // What a session has for the person, in a line: { mood: needs | done | work | stopped, text }; nothing when there is nothing to know.
+    // What a session has for the person, in a line: { mood: needs | done | see | work | stopped, text }; nothing when there is nothing to know.
     // The kind and the time come first, so that only the words are cut when the row is too narrow.
     line(s) {
       const t = s.status; if (!t) return null;
       const at = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const past = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? '' : m < 60 ? ` ${m} min` : m < 2880 ? ` ${Math.round(m / 60)} h` : ` ${Math.round(m / 1440)} d`; };
       const say = (mood, kind, words) => ({ mood, text: kind + (words ? ' · ' + words : '') });
-      if (t.ask) return say('needs', 'Asks you', t.ask);
-      if (t.needs && t.state !== 'working') return say('needs', 'Needs you', t.needs);
+      if (t.ask) return say('needs', 'Waiting for you', t.ask);
+      if (t.needs && t.state !== 'working') return say('needs', 'Waiting for you', t.needs);
       if (s.opening) return say('work', 'Opening');
       if (!s.online) return t.queued ? say('stopped', 'Offline', `${t.queued} note${t.queued > 1 ? 's' : ''} waiting`) : t.done ? say('done', 'Done' + past(t.done.at), t.done.text) : null;
       if (t.state === 'working') return say('work', `Working${t.since ? past(t.since) : ''}${t.queued ? `, ${t.queued} next` : ''}`, t.on);
       if (t.state === 'stopped') return say('stopped', 'Out of usage' + (t.until ? ', back ' + at(t.until) : ''));
       if (t.done && s.id !== api.reading) return say('done', (t.done.not ? 'Not done' : 'Done') + past(t.done.at), t.done.text);
+      if (t.see) return say('see', 'Went on without you', `${t.see} to check`);
       return null;
     },
     reading: null, // the session the person is looking at now

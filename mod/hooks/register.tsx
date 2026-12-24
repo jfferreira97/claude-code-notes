@@ -53,7 +53,7 @@ const group = async ($: EngineInterface) => {
   return ((await server($, '/groups')) as Group[]).find(g => g.sessions.some(s => s.id === me))
 }
 const sheet = async ($: EngineInterface) => (await api($, '/sheet')) as Sheet
-const setState = ($: EngineInterface, id: string, state: NoteState, text?: string, checked?: string) => api($, '/notes/' + id + '/state', 'POST', { state, text, checked })
+const setState = ($: EngineInterface, id: string, state: NoteState, text?: string, checked?: string, asks?: object) => api($, '/notes/' + id + '/state', 'POST', { state, text, checked, ...asks })
 
 // ---- notes sent to this session
 // Each becomes a prompt of its own, once the session is idle. The note's state on the server is what counts, so one sent while
@@ -84,7 +84,9 @@ async function pickUp($: EngineInterface) {
     const sender = n.sent.by === 'claude' ? `Claude, in the session "${from ?? 'another session'}" of this group,` : 'The person'
     await setState($, n.id, 'received')
     void $.prompt.submit({
-      text: `[sent note ${n.id}] ${sender} sent this session a sticky note to work on now${from && n.sent.by !== 'claude' ? ` (written on the page of "${from}")` : ''}:\n\n${n.text}` +
+      text: `[sent note ${n.id}] ` + (n.see ? 'The person answered what you decided without them. It is not what you went on with: put it right, also in what was built on it since. You had written:'
+        : n.ask ? 'The person answered what you asked in a note, so go on with that work. You had asked:'
+          : `${sender} sent this session a sticky note to work on now${from && n.sent.by !== 'claude' ? ` (written on the page of "${from}")` : ''}:`) + `\n\n${n.text}` +
         (said ? `\n\nSo far on this note:\n${said}` : '') +
         `\n\nDo it. When finished, answer in the note itself with the note tool, in the language of the note and in a line or two: action "done" (what was done, and in "checked" how you made sure of it), ` +
         `"notdone" (why not), or "question" (what you need to know; the answer comes back here as a new prompt). Note id: ${n.id}. The person reads the answer there.`,
@@ -131,7 +133,7 @@ const NOTHING = 'nothing-to-fork' // the engine's word: started again, and no tu
 const KEEP = '[bring the sheet up to date]'
 const HOW =
   'Go through the old one line by line: what is finished, was changed since or is contradicted by something later is corrected or taken out, not left beside the new (a line that says "not committed yet" goes once it is committed). ' +
-  'Lines under "From the forks", or added at the end, are worked into the rest. Same language and same order as before: a first line with what this session looks after and what it is on now, what the person wants in their words, what is decided, ' +
+  'Lines under "From the forks", or added at the end, are worked into the rest. Same language and same order as before: a first line with what this session looks after and what it is on now, what the person wants in their words, what is decided (what you decided without the person and they have not agreed with yet is marked as not confirmed, until they do), ' +
   'where the work stands with paths to files, what comes next. No diary, no secrets, at most 7000 characters.'
 // undefined: the sheet is true now, or this session keeps none; otherwise why it is not
 async function keepSheet($: EngineInterface): Promise<string | undefined> {
@@ -305,7 +307,7 @@ async function goOn($: EngineInterface) {
   }).catch(() => {})
 }
 
-type NoteEvent = { n: number; kind: 'added' | 'edited' | 'closed' | 'news'; note: Note; before?: string }
+type NoteEvent = { n: number; kind: 'added' | 'edited' | 'closed' | 'agreed' | 'news'; note: Note; before?: string }
 async function relay($: EngineInterface) {
   const r = (await api($, '/events?after=0')) as { events: NoteEvent[]; last: number }
   const seen = await read($, cursor)
@@ -318,7 +320,9 @@ async function relay($: EngineInterface) {
   const now = Date.now()
   for (const e of fresh)
     changes.push({ at: now, line:
-      e.kind === 'news' ? e.note.text : e.kind === 'closed' ? `closed note ${e.note.id}: "${e.note.text}"`
+      e.kind === 'news' ? e.note.text : e.kind === 'agreed' ? `agreed with what you decided in note ${e.note.id}, it is settled now: "${e.note.text}"`
+        : e.kind === 'closed' && e.note.see && !e.note.sent ? `closed note ${e.note.id} without a word on what you decided, so it is still not confirmed: "${e.note.text}"`
+        : e.kind === 'closed' ? `closed note ${e.note.id}: "${e.note.text}"`
         : e.kind === 'edited' ? `edited note ${e.note.id} from "${e.before}" to "${e.note.text}"`
           : `added note ${e.note.id}: "${e.note.text}"` })
 }
@@ -332,11 +336,18 @@ const NOTE_TOOL: Parameters<EngineInterface['tool']['register']>[0] = {
     'must not forget (a reminder for in 2-3 days, a decision waiting on them, an open item). action "add" (text), "edit" (id, text), ' +
     '"remove" (id, once it is done or no longer needed), "list". One short line each, in the person\'s language. The ones of this session are in the system prompt; change one written in another session only if the person asks. ' +
     'For a note SENT to this session to work on: "done", "notdone" or "question" (id, text) puts your answer in the note; "done" also needs "checked". Leave the note there, the person closes it. ' +
-    '"send" (to, and id or text) hands a note to another session of the group, which starts working on it; only for work the person wants done there.',
+    '"send" (to, and id or text) hands a note to another session of the group, which starts working on it; only for work the person wants done there. ' +
+    'WHEN THE PERSON IS NOT THERE (a round on a schedule, the night) and you decide something they could correct and later work will rest on: "decided" (text), and go on working. First line: what you decided. ' +
+    'Below it: why, and what it takes to undo. It must be clear to someone who did not read this conversation. One decision a note, never a result, at most 3 open. Until they answer it is not settled: ' +
+    'the sheet calls it "not confirmed", and no later round takes it for a fact. When you cannot go on without them: "question" (text; with id only for a note that was sent to you). ' +
+    'Both take "choices" (up to 4 short buttons, what you would do first; with "decided" the first is what you did, and without any the button says Agree) and "questions" (several things in one note). They can always answer in their own words.',
   isDeferred: false,
   inputSchema: {
     type: 'object',
-    properties: { action: { type: 'string', enum: ['add', 'edit', 'remove', 'list', 'done', 'notdone', 'question', 'send'] }, id: { type: 'string' }, text: { type: 'string' },
+    properties: { action: { type: 'string', enum: ['add', 'edit', 'remove', 'list', 'done', 'notdone', 'question', 'decided', 'send'] }, id: { type: 'string' }, text: { type: 'string' },
+      choices: { type: 'array', items: { type: 'string' }, maxItems: 4, description: 'question, decided: the buttons, a few words each' },
+      questions: { type: 'array', maxItems: 5, description: 'question, decided: several things to answer one by one, below the text',
+        items: { type: 'object', properties: { text: { type: 'string' }, choices: { type: 'array', items: { type: 'string' }, maxItems: 4 } }, required: ['text'], additionalProperties: false } },
       checked: { type: 'string', description: 'done: how you made sure that it is right (what you ran, opened or compared, with the result), in a few words; or that you could not check it, and why' },
       to: { type: 'string', description: 'send: the name of the session, as the group lists it' } },
     required: ['action'],
@@ -349,7 +360,7 @@ const SHEET_TOOL: Parameters<EngineInterface['tool']['register']>[0] = {
     'The sheet of this session: its memory, on one page, kept outside the conversation. A new conversation, a compacted one and every fork of this session start from it, so it must be true ' +
     'and enough to go on with the work. action "read"; "write" (text: the WHOLE sheet, in place of the old one); "add" (text: one line; the only one a fork may use, on the sheet of the session it came from). ' +
     'It is brought up to date by itself when a stretch of work is over and before a /clear, so do not stop your work for it: write it only when the person asks, or when the plugin does. In the person\'s language, in this order: a first line with what this session looks after and what it is ' +
-    'on now (the other sessions see only that line); what the person wants, in their words; what is decided; where the work stands, with paths to files instead of copies of them; what comes next. Replace what changed and take out what is ' +
+    'on now (the other sessions see only that line); what the person wants, in their words; what is decided (and what you decided without the person that they have not agreed with yet, marked as not confirmed); where the work stands, with paths to files instead of copies of them; what comes next. Replace what changed and take out what is ' +
     'over: never a diary. At most 8000 characters, no secrets.',
   isDeferred: false,
   inputSchema: {
@@ -460,7 +471,8 @@ export const register: Register = on => {
 
   on('tool.run', { tool: 'mcp__session-notes__note' }, async ($, e) => {
     // the tool's arguments sit flat on the event, beside `tool`
-    const a = e as unknown as { action?: string; id?: string; text?: string; to?: string; checked?: string }
+    const a = e as unknown as { action?: string; id?: string; text?: string; to?: string; checked?: string; choices?: string[]; questions?: { text: string; choices?: string[] }[] }
+    const asks = { choices: a.choices, points: a.questions }
     const text = String(a.text ?? '').trim()
     try {
       let msg = ''
@@ -473,11 +485,15 @@ export const register: Register = on => {
       } else if (a.action === 'remove') {
         if (!a.id) return { deny: 'id is required' }
         await api($, '/notes/' + a.id + '?by=claude', 'DELETE'); msg = 'removed note ' + a.id
+      } else if (a.action === 'decided' || (a.action === 'question' && !a.id)) {
+        if (!text) return { deny: 'text is required' }
+        const n = (await api($, '/notes', 'POST', { text, by: 'claude', ...asks, ...(a.action === 'decided' ? { see: true } : { ask: true }) })) as Note
+        msg = a.action === 'decided' ? `note ${n.id} is there for the person: go on working` : `asked in note ${n.id}: the answer comes back here as a new prompt`
       } else if (a.action === 'done' || a.action === 'notdone' || a.action === 'question') {
         if (!a.id || !text) return { deny: 'id and text are required' }
         const checked = String(a.checked ?? '').trim()
         if (a.action === 'done' && !checked) return { deny: 'say in "checked" how you made sure of it, or that you could not check it and why' }
-        await setState($, a.id, a.action, text, checked || undefined); msg = 'answered in note ' + a.id
+        await setState($, a.id, a.action, text, checked || undefined, a.action === 'question' ? asks : undefined); msg = 'answered in note ' + a.id
       } else if (a.action === 'send') {
         const g = await group($), want = String(a.to ?? '').trim().toLowerCase(), me = await sessionId($)
         const to = g?.sessions.find(s => s.id !== me && (s.name.toLowerCase() === want || s.id === a.to))
@@ -489,7 +505,7 @@ export const register: Register = on => {
       }
       const l = await list($)
       const g = await group($).catch(() => undefined)
-      return { result: (msg ? msg + '\n' : '') + (l.map(n => `${n.id}: ${n.text}` + (n.from ? ` (written in ${g?.sessions.find(s => s.id === n.from)?.name ?? 'another session'})` : '') + (!n.sent ? (g ? ' [not assigned]' : '') : ` [sent to ${g?.sessions.find(s => s.id === n.sent?.to)?.name ?? n.sent.to}, ${n.sent.state}]` +
+      return { result: (msg ? msg + '\n' : '') + (l.map(n => `${n.id}: ${n.text}` + (n.from ? ` (written in ${g?.sessions.find(s => s.id === n.from)?.name ?? 'another session'})` : '') + (!n.sent ? (n.see ? (n.points?.every(p => p.answer) ? ' [decided without the person, who agreed]' : ' [decided without the person, not confirmed]') : g ? ' [not assigned]' : '') : ` [sent to ${g?.sessions.find(s => s.id === n.sent?.to)?.name ?? n.sent.to}, ${n.sent.state}]` +
         n.sent.thread.map(t => `\n    ${t.by}: ${t.text}`).join(''))).join('\n') || '(no notes)') }
     } catch (err) {
       return { deny: String((err as Error).message) + ' (start it: node server/server.mjs in the claude-code-notes repo)' }
@@ -546,7 +562,7 @@ export const register: Register = on => {
       (g ? `SESSION GROUP: this session is one of a group of lasting sessions the person keeps on claude.ai: ${g.sessions.map(label).join(', ')}. ` +
         'The master looks over the whole; each thread keeps to its own work. The person sends a note to a session to have it work on something. All of them show the same sticky notes; the ones from the other sessions are read with the `note` tool, "list".' + (l.length || changes.length ? '\n\n' : '') : '') +
       (l.length ? 'STICKY NOTES pinned to this session (the person sees them on the session page; keep them true with the `note` tool, remove one when it is done):\n' +
-        l.map(n => `- ${n.id} (${n.at.slice(0, 16).replace('T', ' ')}, by ${n.by}${n.sent ? ', SENT to this session to work on, ' + (n.sent.state === 'question' ? 'waiting for the person to answer you' : n.sent.state) : ''}): ${n.text}`).join('\n') : '') +
+        l.map(n => `- ${n.id} (${n.at.slice(0, 16).replace('T', ' ')}, by ${n.by}${n.sent ? ', SENT to this session to work on, ' + (n.sent.state === 'question' ? 'waiting for the person to answer you' : n.sent.state) : n.see ? (n.points?.every(p => p.answer) ? ', DECIDED by you, and the person AGREED: settled' : ', DECIDED by you without the person, NOT CONFIRMED yet: do not take it for a fact') : ''}): ${n.text}`).join('\n') : '') +
       (changes.length ? (l.length ? '\n\n' : '') +
         'Recent changes to the notes, made by the person, and news from the forks. Information only: do not acknowledge them, mention them or work on them unless the person ' +
         'asks in the conversation. Just keep them in mind (a closed note may mean that thing is off).\n' +

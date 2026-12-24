@@ -25,6 +25,8 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 
 ![choosing the sessions of a group](docs/grouping.png)
 
+**Work that goes on without you.** A session on a schedule, or left alone for the night, meets things only you can say. When it cannot go on, it asks in a note and stops there. When it can, it decides, goes on, and leaves a violet note: what it decided, and why. *Agree* settles it without waking the session; anything else, a button or your own words, goes back to it at once, to be put right. Until you answer it does not count as settled, and a session has three of these open at most. One note can ask several things; the answers go back together.
+
 **Shared notes.** The sessions of a group show the same notes, in this order: what needs your answer, what is done, what is under way, and the ones nobody has yet. Each says which session has it; click that name to open its conversation.
 
 **Send a note.** The paper plane, on a note or beside the text box, lists the sessions of the group. A filled dot means the session is online; one that is offline gets the note when it is back.
@@ -33,7 +35,8 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 |---|---|
 | sent, in the queue | the session has it, and starts when it finishes what it is doing |
 | working on it | it started |
-| needs your answer | it asked something: type the answer in the note |
+| stopped until you answer | it asked something: type the answer in the note, or pick one of its buttons. With several questions the answers go back together, after the last one |
+| went on, check when you can (violet) | it took something for granted and works on: keep it, or say how it is |
 | done ✓ / not done | finished, with a line on what was done or why not. Under a done note, *Checked:* says how the session made sure of it, or that it could not |
 
 **Slide a note:** hold it with the mouse and drag it to the right to send it, or to the left to close it. It lights up when you can let go; Escape puts it back, and a closed note has an Undo for a few seconds. The buttons do the same. A double click edits the text. Drag a note up or down to give it another place in the list: from then on the order is yours, on every device.
@@ -46,7 +49,8 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 
 | In the list | Means |
 |---|---|
-| Asks you · …, Needs you · … (amber) | it waits for you: a question in a note, or a decision |
+| Went on without you · 1 to check (violet) | it took something for granted and works on: a note says what, and why |
+| Waiting for you · … (amber) | it waits for you: a question in a note, or a decision |
 | Done 12 min · … (bold) | it finished, and you have not opened it since. Opening it, here or on another device, or closing the note, takes the line away |
 | Working 4 min, 2 next · … | the note it is on, and how many wait behind it |
 | Out of usage, back 02:03 | it goes on by itself then |

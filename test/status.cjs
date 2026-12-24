@@ -19,7 +19,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, DATA }) => {
   await page.evaluate((x) => { sessions = x; render(); }, [{ id: SID, name: 'Shop (master)' }, { id: A, name: 'Backend' }, { id: 'session_other', name: 'Something else' }, { id: B, name: 'Mobile app' }, { id: C, name: 'Website' }]);
   const line = (sid) => page.locator(`.dframe-sidebar a[href="/code/${sid}"]`).first(), text = (sid) => line(sid).getAttribute('data-ccn-line');
   ok(await until(async () => /^Working 5 min · Moving the checkout/.test(await text(SID))), 'the list says what a session is doing, and for how long: ' + await text(SID));
-  ok(await text(A) === 'Needs you · choose which of the two databases to keep' && await line(A).getAttribute('data-ccn-mood') === 'needs', 'and what it needs from the person');
+  ok(await text(A) === 'Waiting for you · choose which of the two databases to keep' && await line(A).getAttribute('data-ccn-mood') === 'needs', 'and what it needs from the person');
   ok(await until(async () => /^Out of usage, back /.test(await text(B))), 'and that the usage ran out: ' + await text(B));
   ok(await until(async () => await text(C) === 'Done · landing page published') && await line(C).getAttribute('data-ccn-mood') === 'done', 'and what it finished');
   ok(await text('session_other') === null, 'a session outside the groups is left as it is');
@@ -32,7 +32,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, DATA }) => {
   ok(await until(async () => await text(A) === null && (await box(A)).height === 32), 'where the page makes no room, nothing is drawn over the names');
   await page.reload(); await page.evaluate((x) => { sessions = x; render(); }, [{ id: SID, name: 'Shop (master)' }, { id: A, name: 'Backend' }, { id: 'session_other', name: 'Something else' }, { id: B, name: 'Mobile app' }, { id: C, name: 'Website' }]);
   await as(B)('/notes', 'POST', { text: 'pick a colour', to: B, by: 'person' }).then((n) => as(B)(`/notes/${n.id}/state`, 'POST', { state: 'question', text: 'Blue or green?' }));
-  ok(await until(async () => await text(B) === 'Asks you · Blue or green?'), 'a question in a note is asked in the list, in its own words');
+  ok(await until(async () => await text(B) === 'Waiting for you · Blue or green?'), 'a question in a note is asked in the list, in its own words');
   // a note is what the line speaks of, and what is read is not said again
   const job = await as(C)('/notes', 'POST', { text: 'Website\nMake the landing page load faster', to: C, by: 'person' }), next = await as(C)('/notes', 'POST', { text: 'later', to: C, by: 'person' });
   await as(C)(`/notes/${job.id}/state`, 'POST', { state: 'working' }); await say(C, { state: 'working', since: Date.now(), said: 'reading files' });
@@ -52,7 +52,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, DATA }) => {
   ok(await until(async () => { const [m, x, y, z] = [await box(SID), await box(A), await box(B), await box(C)]; return Math.abs(x.y - m.y - m.height) < 6 && Math.abs(y.y - x.y - x.height) < 6 && Math.abs(z.y - y.y - y.height) < 6; }), 'with the master pinned the taller rows still follow one another');
   await page.evaluate(() => { pinned = []; render(); });
   const fold = page.locator('.ccn-fold').first(); await page.goto('https://claude.ai/code/' + C); await page.evaluate((x) => { sessions = x; render(); }, [{ id: SID, name: 'Shop (master)' }, { id: A, name: 'Backend' }, { id: B, name: 'Mobile app' }, { id: C, name: 'Website' }]);
-  await fold.click(); ok(await until(async () => /^Backend: Needs you · /.test(await text(SID))), 'a folded group still says who is waiting'); await fold.click();
+  await fold.click(); ok(await until(async () => /^Backend: Waiting for you · /.test(await text(SID))), 'a folded group still says who is waiting'); await fold.click();
 
   let told; await raw(`/s/${C}/compact`, 'POST'); told = await say(C, { state: 'idle' }); ok(told.compact === true && !(await say(C, { state: 'idle' })).compact, 'a compaction that is asked for reaches the session, once');
   await say(A, { state: 'idle', since: Date.now(), said: 'read on the phone' }); await say(A, { state: 'idle', read: true });

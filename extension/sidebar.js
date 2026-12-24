@@ -45,6 +45,7 @@
     [data-ccn-role=thread] a[data-ccn-line]::after{left:34px}[data-ccn-role=thread][data-ccn-fork] a[data-ccn-line]::after{left:calc(54px - var(--ccn-by,0px))}
     a[data-ccn-mood=done]::after{opacity:.95}
     a[data-ccn-mood=done] > :first-child{font-weight:600}
+    a[data-ccn-mood=see]::after{opacity:1;color:color-mix(in srgb,#9b7bf0 70%,currentColor)}
     a[data-ccn-mood=needs]::after{opacity:1;color:color-mix(in srgb,#d99a2b 78%,currentColor)}
     .ccn-group[data-first]{opacity:.75 !important;visibility:visible !important}
     .ccn-fold{all:unset;box-sizing:border-box;position:absolute;z-index:2;left:5px;top:6px;width:20px;height:20px;display:grid;place-items:center;border-radius:5px;cursor:pointer;opacity:.6;color:inherit}
@@ -111,8 +112,9 @@
       let l = ccn.line(g.sessions.find((s) => s.id === r.sid) || {});
       // a folded group still says what its threads have for the person
       if (!open && r.sid === g.master && l?.mood !== 'needs') {
-        const of = (mood) => ccn.ordered(g).filter((x) => !shown.some((y) => y.sid === x.id) && ccn.line(x)?.mood === mood), [s] = of('needs'), done = of('done');
+        const of = (mood) => ccn.ordered(g).filter((x) => !shown.some((y) => y.sid === x.id) && ccn.line(x)?.mood === mood), [s] = of('needs'), done = of('done'), [w] = of('see');
         if (s) l = { mood: 'needs', text: s.name + ': ' + ccn.line(s).text }; else if (!l && done.length) l = { mood: 'done', text: 'Done · ' + done.map((x) => x.name).join(', ') };
+        else if (!l && w) l = { mood: 'see', text: w.name + ': ' + ccn.line(w).text };
       }
       if (!l || cramped > 3) continue;
       const els = chain(r);

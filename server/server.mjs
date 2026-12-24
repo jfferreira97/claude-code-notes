@@ -11,6 +11,7 @@
 // DELETE /s/:sid/notes/:id?by=person               -> { ok }
 // POST   /s/:sid/notes/:id/send   { to, by }       -> note   that session starts working on it
 // POST   /s/:sid/notes/:id/answer { text }         -> note   the person answers; the session gets it again
+// POST   /s/:sid/notes/:id/point  { i, text }      -> note   the person answers one of the things a note asks; no text takes it back
 // POST   /s/:sid/notes/:id/state  { state, text }  -> note   the session's side: received, working, done, question, notdone
 //        "send" and a new note take { after: true }: it waits until the last unfinished note that was sent is done
 // PUT    /s/:sid/notes            { order: [id] }  -> { ok }   the person put the notes in this order (kept on each as `pos`)
@@ -125,6 +126,7 @@ function statusOf(sid) {
   const job = (n) => { const [a, ...more] = (n?.text || '').split('\n'); return oneLine(more.length && a.trim() === member(sid)?.name ? more.join(' ') : n?.text || ''); }; // a fork is named after the first line: not said twice
   const ask = of('question'), queued = mine.filter((n) => ['sent', 'received'].includes(n.sent.state)).length;
   const out = { state, since, needs, until, queued: queued || undefined, ask: ask && oneLine(word(ask)?.text || ask.text), on: state === 'working' ? job(of('working')) || said : undefined };
+  out.see = load(sid).filter((n) => n.see && !n.sent).flatMap((n) => n.points || [{}]).filter((p) => !p.answer).length || undefined;
   // done and not looked at yet: the note it was for says best what it was, else claude.ai's own words
   const ended = read.ended[sid], end = Math.max(ended?.at || 0, ...mine.map(at));
   if (state === 'idle' && end > (read.seen[sid] || read.from)) {
@@ -282,6 +284,14 @@ const send = (res, code, body) => { res.writeHead(code, { 'content-type': 'appli
 const body = (req) => new Promise((ok) => { let s = ''; req.on('data', (c) => { s += c; if (s.length > 100000) req.destroy(); }); req.on('end', () => { try { ok(JSON.parse(s || '{}') || {}); } catch { ok({}); } }); });
 // line breaks are kept (a note can be a paragraph or a list), up to 4000 characters
 const clean = (t) => String(t ?? '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000);
+// what the person answers with a click or in their own words, one by one: each a text and the buttons that fit it, or none
+const choicesOf = (list) => { const l = (Array.isArray(list) ? list : []).map((c) => clean(c).slice(0, 60)).filter(Boolean).slice(0, 4); return l.length ? l : undefined; };
+const pointsOf = (list) => { const l = (Array.isArray(list) ? list : []).slice(0, 5).map((p) => ({ text: clean(p?.text), choices: choicesOf(p?.choices) })).filter((p) => p.text); return l.length ? l : undefined; };
+// decided without the person ("see"): the first button is what the session went on with
+const AGREE = 'Agree', SEE_MAX = 3, SETTLE_MS = +(process.env.NOTES_SETTLE_MS ?? 600_000), wentOnWith = (p) => p.choices?.[0] || AGREE;
+const agreed = (n) => n.see && !n.sent && n.points.every((p) => p.answer);
+// one the person agreed with goes away by itself, once the sheet of its session was written with that in it
+const settle = (sid) => { const at = sheet(sid).at, old = load(sid), left = old.filter((n) => !agreed(n) || Date.now() - Math.max(...n.points.map((p) => Date.parse(p.answer.at))) < SETTLE_MS || (at && n.points.some((p) => p.answer.at > at))); if (left.length < old.length) save(sid, left); };
 const who = (by) => (by === 'claude' ? 'claude' : 'person');
 const STATES = ['received', 'working', 'done', 'question', 'notdone'];
 
@@ -339,8 +349,17 @@ async function noteAction(req, res, owner, i, action) {
     if (!note.sent || !STATES.includes(b.state)) return send(res, 400, { error: 'state' });
     const text = clean(b.text);
     if (text) note.sent.thread.push({ by: 'claude', text, checked: (b.state === 'done' && clean(b.checked)) || undefined, at: now() });
-    note.sent.state = b.state;
+    note.sent.state = b.state; if (b.state === 'question') note.points = pointsOf(b.points) || (choicesOf(b.choices) ? [{ choices: choicesOf(b.choices) }] : undefined);
     if (b.state === 'notdone') { save(owner, notes); stopWaiting(note.id); }
+  } else if (action === 'point') {
+    const p = note.points?.[b.i], text = clean(b.text), asks = note.sent?.state === 'question';
+    if (!p || !(asks || (note.see && !note.sent))) return send(res, 400, { error: 'nothing to answer there' });
+    p.answer = text ? { text, at: now() } : undefined;
+    // the answers go back together, after the last one. When the person agrees with all a session decided, it need not be woken.
+    if (note.points.every((x) => x.answer) && (asks || note.points.some((x) => x.answer.text !== wentOnWith(x)))) {
+      const said = { by: 'person', points: true, at: now(), text: note.points.map((x, i) => (note.points.length > 1 ? `${i + 1}. ${x.text}\n→ ` : '') + x.answer.text).join('\n') };
+      if (asks) { note.sent.thread.push(said); note.sent.state = 'sent'; } else note.sent = { to: owner, by: 'person', state: 'sent', at: now(), thread: [said] };
+    } else if (agreed(note)) log(owner, 'agreed', note, 'person');
   } else return send(res, 404, { error: 'not found' });
   save(owner, notes);
   send(res, 200, note);
@@ -377,12 +396,15 @@ createServer(async (req, res) => {
   if (what === 'sheet') return sheetRoute(req, res, sid);
   if (what === 'forks') return forkRoute(req, res, sid);
   if (what !== 'notes') return send(res, 404, { error: 'not found' });
-  if (req.method === 'GET' && !id) return send(res, 200, visible(sid).map(inLine));
+  if (req.method === 'GET' && !id) { settle(sid); return send(res, 200, visible(sid).map(inLine)); }
   if (req.method === 'POST' && !id) {
     const b = await body(req), text = clean(b.text);
     if (!text) return send(res, 400, { error: 'text' });
     if (b.to && b.to !== sid && !inGroups(b.to)) return send(res, 400, { error: 'that session is in no group' });
-    const note = { id: newId(), text, at: now(), by: who(b.by) };
+    if (b.see && load(sid).filter((n) => n.see && !n.sent && !agreed(n)).length >= SEE_MAX) return send(res, 409, { error: `${SEE_MAX} decisions of this session wait for the person already: edit or remove one that matters less` });
+    const note = { id: newId(), text, at: now(), by: who(b.by), ...(b.see && !b.to ? { see: true, points: pointsOf(b.points) || [{ choices: choicesOf(b.choices) }] } : {}) };
+    // a session that cannot go on without the person: the answer comes back to it like a sent note
+    if (b.ask && !b.to) Object.assign(note, { ask: true, points: note.points || pointsOf(b.points) || [{ choices: choicesOf(b.choices) }], sent: { to: sid, by: 'claude', state: 'question', at: note.at, thread: [] } });
     if (b.to) note.sent = { to: b.to, by: note.by, state: 'sent', at: note.at, thread: [], after: b.after ? lastOpen(sid, b.to) : undefined };
     save(sid, [...load(sid), note]);
     if (!note.sent) log(sid, 'added', note, note.by);
