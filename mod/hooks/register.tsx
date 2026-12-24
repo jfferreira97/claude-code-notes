@@ -94,24 +94,26 @@ async function pickUp($: EngineInterface) {
   }
 }
 
-// Every note gets an answer. A turn can end without one because the work goes on in the background, or because it was forgotten: a
-// while later the session is asked, once. If it then stays silent the note says so, and waits for the person like any question.
+// Every note gets an answer. If a turn ends without one it may have been forgotten: a while later the session is asked, once. If it
+// then stays silent the note says so, and waits for the person like any question. With work of its own still running in the
+// background nothing was forgotten, and the end of that work wakes the session: it is asked only if that takes very long.
 const ANSWER_MS = 5 * 60_000
 const SILENT_MS = 60 * 60_000
+let working = 0 // what the last turn left running in the background
 const REMIND = '[a note without an answer]'
 const reminded = new Set<string>()
 async function unanswered($: EngineInterface) {
   const idle = Date.now() - Math.max(turnAt, loadedAt)
-  if (busy || keeping || tidying || squeezing || stopped || idle < ANSWER_MS || (await read($, cut))) return
+  if (busy || keeping || tidying || squeezing || stopped || idle < (working ? SILENT_MS : ANSWER_MS) || (await read($, cut))) return
   const me = await sessionId($), n = (await list($)).find(x => x.sent?.to === me && x.sent.state === 'working')
   if (!n || busy) return
   if (reminded.has(n.id)) {
-    if (idle >= SILENT_MS) await setState($, n.id, 'question', '(It stopped an hour ago without saying whether this is done. Write here to have it go on.)')
+    if (idle >= SILENT_MS && !working) await setState($, n.id, 'question', '(It stopped an hour ago without saying whether this is done. Write here to have it go on.)')
     return
   }
   reminded.add(n.id)
   void $.prompt.submit({
-    text: `${REMIND} From the session-notes plugin, not from the person: note ${n.id} is still "working on it", and your turn ended without an answer in it:\n\n${n.text.slice(0, 500)}\n\n` +
+    text: `${REMIND} An automatic check by the notes extension; nobody wrote this and nothing is wrong. Note ${n.id} is still "working on it", and your turn ended without an answer in it:\n\n${n.text.slice(0, 500)}\n\n` +
       'If that work is over, answer in the note now with the note tool: "done" (with "checked"), "notdone" or "question". If it goes on in the background, leave the note as it is, say so in one short line, and answer in it when that ends. Start nothing new for this.',
   }).catch(() => { reminded.delete(n.id) })
 }
@@ -427,6 +429,7 @@ export const register: Register = on => {
     if (e.agentId !== undefined) return r
     busy = true
     quiet = opened = false
+    working = 0
     turnAt = Date.now(); lookAt = turnAt + 8_000; seen = {}
     await update($, cut, () => null) // whatever starts it, the session is at work again
     if (e.text.includes(TIDY)) tidying = { askedAt: tidying?.askedAt ?? Date.now(), workedAt: tidying?.workedAt, turnId: e.turnId } // it may have been asked before a restart
@@ -438,6 +441,10 @@ export const register: Register = on => {
     if (stopped && !id && !quietTurn) { turnNote = { turnId: e.turnId, id: stopped.id }; stopped = undefined }
     if (id) { queued.delete(id); reminded.delete(id); await setState($, id, 'working').catch(() => {}) }
     return r
+  })
+  on('classic.Stop', async ($, e, next) => {
+    working = e.background_tasks?.length ?? 0
+    return next(e)
   })
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
