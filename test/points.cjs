@@ -30,7 +30,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID }) => {
     if (shots) await page.screenshot({ path: path.join(shots, 'list.png'), clip: { x: 0, y: 0, width: 288, height: 225 } });
 
     // ---- nothing runs out of the card or under its scroll bar, at any width, on either side
-    const inside = () => page.evaluate(() => { const r = document.querySelector('#claude-code-notes').shadowRoot, ul = r.querySelector('ul'), out = []; if (ul.scrollWidth > ul.clientWidth) out.push('the list scrolls sideways'); for (const l of ul.querySelectorAll('li')) { const b = l.getBoundingClientRect(), bar = getComputedStyle(l, '::before'); if (parseFloat(bar.height) < b.height - 26) out.push('the bar is short'); if (b.right > ul.getBoundingClientRect().left + ul.clientLeft + ul.clientWidth + 1) out.push('under the scroll bar'); for (const e of l.querySelectorAll('.pt button,.pt .q,.pt .field,.st,.txt')) { const x = e.getBoundingClientRect(); if (x.right > b.right || x.left < b.left + 8 || x.bottom > b.bottom) out.push(e.textContent.slice(0, 30)); } } return out; });
+    const inside = () => page.evaluate(() => { const r = document.querySelector('#claude-code-notes').shadowRoot, ul = r.querySelector('ul'), out = []; if (ul.scrollWidth > ul.clientWidth) out.push('the list scrolls sideways'); for (const l of ul.querySelectorAll('li')) { const b = l.getBoundingClientRect(), bar = getComputedStyle(l, '::before'); if (parseFloat(bar.height) < b.height - 26) out.push('the bar is short'); if (b.right > ul.getBoundingClientRect().left + ul.clientLeft + ul.clientWidth + 1) out.push('under the scroll bar'); for (const e of l.querySelectorAll('.pt button,.pt .q,.pt .field,.st,.txt')) { const x = e.getBoundingClientRect(); if (x.width && (x.right > b.right || x.left < b.left + 8 || x.bottom > b.bottom)) out.push(e.textContent.slice(0, 30)); } } return out; });
     const wide = async (w) => { await page.evaluate((w) => { let s = document.querySelector('#w'); if (!s) { s = document.createElement('style'); s.id = 'w'; document.head.append(s); } s.textContent = `.rail{width:${w}px !important}main{min-width:0}`; }, w); await page.waitForTimeout(150); };
     for (const w of [240, 300, 430, 560]) { await wide(w); const bad = await inside(); ok(!bad.length, `everything stays inside the notes, ${w} wide ${bad.join(' | ')}`); if (w === 240) await snap('narrow'); }
     await card.locator('.where').click(); await page.locator('#claude-code-notes-menu').getByText('Left panel').click(); await page.waitForTimeout(500);
@@ -39,7 +39,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID }) => {
 
     // ---- what is answered does not move the list from under the mouse
     const top = () => page.evaluate(() => { const u = document.querySelector('#claude-code-notes').shadowRoot.querySelector('ul'); return [u.scrollTop, u.scrollHeight - u.clientHeight].map(Math.round); });
-    const agree = (id) => pt(id, 0).locator('.main');
+    const agree = (id) => pt(id, 0).locator('[data-say]').first();
     await agree(two.id).scrollIntoViewIfNeeded(); await agree(two.id).hover(); await page.waitForTimeout(300); const [t0] = await top();
     await agree(two.id).click(); ok(await until(async () => await li(two.id).getByText('you agreed ✓').isVisible()), 'what was decided is agreed with in a click');
     const [t1, end] = await top(); ok(t0 > 0 && t1 === Math.min(t0, end), `and the notes stay scrolled where they were (${t0} -> ${t1}, the end is at ${end})`);
@@ -61,7 +61,13 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID }) => {
     ok(said.includes('→ Violet') && said.includes('→ 4, but one for each team') && said.includes('→ Nothing, it is fine'), 'each with its question');
 
     // ---- not so: it goes to the session at once, also with another button than the first
-    await pt(see.id, 0).locator('textarea').fill('They are one company, count them as one'); await pt(see.id, 0).locator('textarea').press('Enter');
+    const own = pt(see.id, 0).locator('textarea'), go = pt(see.id, 0).locator('.go');
+    ok(await agree(see.id).isVisible() && !(await go.isVisible()), 'nothing typed: the button is Agree');
+    await own.fill('They are one company, count them as one'); await own.scrollIntoViewIfNeeded();
+    ok(!(await agree(see.id).isVisible()) && await go.isVisible(), 'words typed: it is Send, so no click can throw them away'); await snap('typed', li(see.id));
+    await page.locator('main').click(); await page.waitForTimeout(5500); ok(await go.isVisible(), 'also after the page updated itself');
+    await own.fill(''); ok(await agree(see.id).isVisible() && !(await go.isVisible()), 'emptied: it is Agree again');
+    await own.fill('They are one company, count them as one'); await go.click();
     ok(await until(async () => { const s = (await one(see.id)).sent; return s?.to === A && s.state === 'sent' && s.thread[0].text === 'They are one company, count them as one'; }), 'in their own words: it goes to the session that decided it, at once');
     await agree(two.id).click(); await li(two.id).getByText('you agreed ✓').waitFor(); await snap('3');
     await pt(two.id, 0).locator('.chg').click(); await pt(two.id, 0).getByText('You choose').click();

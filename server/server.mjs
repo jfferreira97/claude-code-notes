@@ -354,7 +354,9 @@ async function noteAction(req, res, owner, i, action) {
   } else if (action === 'point') {
     const p = note.points?.[b.i], text = clean(b.text), asks = note.sent?.state === 'question';
     if (!p || !(asks || (note.see && !note.sent))) return send(res, 400, { error: 'nothing to answer there' });
+    const was = agreed(note);
     p.answer = text ? { text, at: now() } : undefined;
+    if (was && !agreed(note)) news(owner, `took back what they agreed with in note ${note.id}, so it is not confirmed: "${note.text}"`);
     // the answers go back together, after the last one. When the person agrees with all a session decided, it need not be woken.
     if (note.points.every((x) => x.answer) && (asks || note.points.some((x) => x.answer.text !== wentOnWith(x)))) {
       const said = { by: 'person', points: true, at: now(), text: note.points.map((x, i) => (note.points.length > 1 ? `${i + 1}. ${x.text}\n→ ` : '') + x.answer.text).join('\n') };

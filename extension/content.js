@@ -68,6 +68,7 @@
     /* the buttons and the person's own words share a line where there is room */
     .bs{display:flex;flex-wrap:wrap;gap:6px}.pt .q + .bs{margin-top:6px}.bs button{max-width:100%;padding:5px 11px;border-radius:8px;line-height:17px;font-weight:500;font-variation-settings:var(--strong);overflow-wrap:anywhere;background:color-mix(in srgb,var(--fg) 8%,transparent);transition:background .12s}.bs button:hover{background:color-mix(in srgb,var(--fg) 15%,transparent)}
     .bs .main{color:var(--c);background:color-mix(in srgb,var(--c) 18%,transparent)}.bs .main:hover{background:color-mix(in srgb,var(--c) 30%,transparent)}
+    .pt:not(.typed) .go,.pt.typed [data-say]{display:none}.bs .go{align-self:end}
     .bs .field{flex:1 1 130px;min-width:0;border-radius:8px;margin:0}.bs textarea{padding:4px 9px;line-height:17px}
     .pt .a{color:var(--good);font-weight:500;font-variation-settings:var(--strong);overflow-wrap:anywhere}.pt .a.me{color:var(--fg)}.pt .a + .chg{margin-left:8px}
     .sent .st{font-size:12px;font-weight:500;font-variation-settings:var(--strong);color:var(--c)}
@@ -224,7 +225,7 @@
     const open = n.see ? !n.sent : n.sent?.state === 'question', many = n.points.length > 1;
     return `<div class="pts${many ? ' many' : ''}">${n.points.map((p, i) => { const bs = buttonsOf(n, p), a = p.answer, own = a && !bs.includes(a.text); return `<div class="pt" data-i="${i}">${many ? `<span class="no">${i + 1}</span>` : ''}${p.text ? `<div class="q${open ? '' : ' old'}">${twoTone(p.text)}</div>` : ''}${a && open && n.see && !many ? '<button class="chg lnk">Change</button>' : a
       ? `<div><span class="a${own && n.see ? ' me' : ''}">${own && n.see ? 'you: ' : '✓ '}${esc(a.text)}</span>${open ? '<button class="chg lnk">Change</button>' : ''}</div>`
-      : open ? `<div class="bs">${bs.map((c, k) => `<button class="${k ? '' : 'main'}" data-say="${esc(c)}">${esc(c)}</button>`).join('')}<div class="field"><textarea class="own-t" rows="1" maxlength="4000" placeholder="${n.see ? 'If not, write' : bs.length ? 'Or write' : 'Your answer'}"></textarea></div></div>` : ''}</div>`; }).join('')}</div>`;
+      : open ? `<div class="bs">${bs.map((c, k) => `<button class="${k ? '' : 'main'}" data-say="${esc(c)}">${esc(c)}</button>`).join('')}<div class="field"><textarea class="own-t" rows="1" maxlength="4000" placeholder="${n.see ? 'If not, write' : bs.length ? 'Or write' : 'Your answer'}"></textarea></div><button class="main go">Send</button></div>` : ''}</div>`; }).join('')}</div>`;
   }
   const sure = (n) => n.see && !n.sent && n.points.every((p) => p.answer);
   const seeHtml = (n) => `<span class="st s2">${ccn.groupOf(sid) ? `<button class="to-s" data-open="${n.from || sid}" title="Open this conversation">${esc(ccn.nameOf(n.from || sid))}</button> · ` : ''}${sure(n) ? 'you agreed ✓' : 'went on, check when you can'}</span>`;
@@ -389,11 +390,13 @@
         };
       }
       li.querySelectorAll('.pt').forEach((el) => {
-        const i = +el.dataset.i, key = id + ':' + i, say = (text) => { typing = false; saying.delete(key); return tell(`/s/${sid}/notes/${id}/point`, 'POST', { i, text }).then(() => { lastHtml = ''; draw(); }); };
+        const i = +el.dataset.i, key = id + ':' + i, say = (text) => { typing = false; return tell(`/s/${sid}/notes/${id}/point`, 'POST', { i, text }).then((ok) => { if (ok) saying.delete(key); lastHtml = ''; draw(); }); };
         el.querySelectorAll('[data-say]').forEach((b) => { b.onclick = () => say(b.dataset.say); });
         const chg = el.querySelector('.chg'); if (chg) chg.onclick = () => say('');
         const t = el.querySelector('.own-t'); if (!t) return;
-        const fit = () => { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight + 2, 160) + 'px'; };
+        // with words of their own typed, the ready-made answers give way to Send: a click on one of them would throw the words away
+        const go = el.querySelector('.go'); go.onclick = () => { if (t.value.trim()) say(t.value.trim()); };
+        const fit = () => { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight + 2, 160) + 'px'; el.classList.toggle('typed', !!t.value.trim()); };
         t.value = saying.get(key) || ''; fit(); t.onfocus = () => { typing = true; }; t.onblur = () => { typing = false; }; t.oninput = () => { saying.set(key, t.value); fit(); };
         t.onkeypress = t.onkeyup = (e) => e.stopPropagation();
         t.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') t.blur(); if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return; e.preventDefault(); if (t.value.trim()) say(t.value.trim()); };

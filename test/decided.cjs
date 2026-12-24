@@ -13,6 +13,9 @@ require('./harness.cjs')(async ({ ok, raw, as, SID }) => {
   await m(`/notes/${made[0].id}/point`, 'POST', { i: 0, text: 'Agree' });
   ok((await kinds()).at(-1) === 'agreed' && !(await one(made[0].id)).sent && (await a('/inbox')).length === 0, 'agreed with: the session hears of it, and is not woken');
   ok(!!(await one(made[0].id)), 'it stays until the sheet has it');
+  await m(`/notes/${made[0].id}/point`, 'POST', { i: 0, text: '' }); const last = (await a('/events')).events.at(-1);
+  ok(last.kind === 'news' && last.note.text.includes('not confirmed') && last.note.text.includes(made[0].id), 'an agreement taken back: the session hears that it is not confirmed');
+  await m(`/notes/${made[0].id}/point`, 'POST', { i: 0, text: 'Agree' });
   await a('/sheet', 'PUT', { text: 'On the research now. One is settled.' }); ok(!(await one(made[0].id)), 'and goes away by itself after that');
   await m(`/notes/${made[1].id}/point`, 'POST', { i: 0, text: 'No, leave them in' }); const got = (await a('/inbox'))[0];
   ok(got?.id === made[1].id && got.see && got.sent.thread[0].text === 'No, leave them in', 'not agreed with: it comes back to the session, with their words');
