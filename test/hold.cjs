@@ -43,6 +43,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID }) => {
 
   // closed while others wait for it
   const c = await send('Wait'), d = await send('After it', { after: true }); await state(c.id, 'waiting', 'x', { until: at(9e5) }); await m(`/notes/${c.id}?by=person`, 'DELETE');
-  ok((await one(d.id)).sent.state === 'notdone', 'closed while it waits: the one after it says that it was not started');
+  ok((await one(d.id)).sent.held && (await one(c.id)).sent.cancel, 'closed while it waits: called off, and the one after it is held until the session has answered (test/cancel.cjs)');
+  await m(`/notes/${c.id}?by=person`, 'DELETE'); ok((await one(d.id)).sent.state === 'notdone', 'closed again: the one after it says that it was not started');
   clearInterval(timer);
 });

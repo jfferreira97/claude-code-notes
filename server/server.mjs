@@ -8,12 +8,14 @@
 //                                                     another); in no group, its own. Any session of the group can change any of them.
 // POST   /s/:sid/notes            { text, by, to } -> note (with `to`, it is sent to that session at once)
 // PATCH  /s/:sid/notes/:id        { text, by }     -> note
-// DELETE /s/:sid/notes/:id?by=person               -> { ok }
+// DELETE /s/:sid/notes/:id?by=person               -> { ok }   one that waits for its time is cancelled instead, see below
 // POST   /s/:sid/notes/:id/send   { to, by }       -> note   that session starts working on it
 // POST   /s/:sid/notes/:id/answer { text }         -> note   the person answers; the session gets it again
 // POST   /s/:sid/notes/:id/point  { i, text }      -> note   the person answers one of the things a note asks; no text takes it back
 // POST   /s/:sid/notes/:id/state  { state, text }  -> note   the session's side: received, working, done, question, notdone,
 //                                                             or waiting with { until }: it comes back to the session by itself then
+// POST   /s/:sid/notes/:id/cancel  { text }        -> note   the person calls off what waits for its time; its session answers "cancelled", or asks
+//        a new note with { until, why, plan } waits for that time in the session itself
 //        "send" and a new note take { after: true }: it waits until the last unfinished note that was sent is done
 // PUT    /s/:sid/notes            { order: [id] }  -> { ok }   the person put the notes in this order (kept on each as `pos`)
 // GET    /s/:sid/inbox?tokens=N&busy=1             -> notes sent to this session that it has not picked up yet (and how full it is)
@@ -85,6 +87,7 @@ const OPEN = Object.keys(KINDS).filter((k) => KINDS[k].open);
 const WAIT_MAX = 60 * 86400e3, due = (n) => n.sent.state === 'waiting' && Date.parse(n.sent.until) <= Date.now();
 const every = () => [...store.values()].flat();
 const queueOf = (to) => every().filter((n) => n.sent?.to === to && OPEN.includes(n.sent.state)).sort((a, b) => a.sent.at.localeCompare(b.sent.at));
+const shelve = (note, b) => { for (const k of ['why', 'plan']) if (clean(b[k])) note[k] = clean(b[k]); }; // what its result is for, and what the session told itself to do then
 const held = (n) => { const b = n.sent.after && every().find((x) => x.id === n.sent.after); return !!b?.sent && b.sent.state !== 'done'; };
 // the one before: the last unfinished note that was sent, whichever session has it; never one that waits for this one
 const waitsFor = (n, id) => { for (let x = n, i = 0; x?.sent?.after && i < 50; i++) { if (x.sent.after === id) return true; const next = x.sent.after; x = every().find((y) => y.id === next); } return false; };
@@ -152,7 +155,7 @@ function statusOf(sid) {
   const end = Math.max(ended?.at || 0, ...mine.map(at));
   if (state === 'idle' && end > (read.seen[sid] || read.from)) {
     const note = mine.filter((n) => at(n) && (ended?.from && end === ended.at ? at(n) >= ended.from : end - at(n) < 120_000)).sort((a, b) => at(b) - at(a))[0];
-    out.done = { at: end, text: note ? job(note) : ended?.said, not: note?.sent.state === 'notdone' || undefined };
+    out.done = { at: end, text: note ? job(note) : ended?.said, not: (note?.sent.state === 'notdone' && !note.sent.cancel) || undefined, cancelled: !!note?.sent.cancel || undefined };
   }
   return out;
 }
@@ -237,8 +240,9 @@ const dropMember = (sid) => { for (const g of groups) g.sessions = g.sessions.fi
 const eachSentTo = (sid, change) => { for (const [owner, notes] of [...store]) { const mine = notes.filter((n) => n.sent?.to === sid); if (mine.length) { mine.forEach(change); save(owner, notes); } } };
 const stopNote = (why) => (n) => { if (OPEN.includes(n.sent.state)) { n.sent.state = 'notdone'; n.sent.thread.push({ by: 'claude', text: why, at: now() }); stopWaiting(n.id); } };
 // the ones that waited for a note that was not done are not started, and say why
+const CALLED_OFF = 'which was cancelled';
 function stopWaiting(id, why = 'which was not done') {
-  for (const [owner, notes] of [...store]) for (const n of notes.filter((x) => x.sent?.after === id && x.sent.state === 'sent')) { stopNote(`Not started: it waited for #${id}, ${why}.`)(n); save(owner, notes); }
+  for (const [owner, notes] of [...store]) for (const n of notes.filter((x) => x.sent?.after === id && x.sent.state === 'sent')) { stopNote(`Not started: it waited for #${id}, ${why}.`)(n); if (why === CALLED_OFF) n.sent.cancel = { at: now(), over: now() }; save(owner, notes); }
 }
 // the first words of the note, as a name (it goes through a command line: letters, digits and plain punctuation only)
 const jobOf = (t) => clean(clean(t).split('\n')[0].replace(/[^\p{L}\p{N} .,_-]+/gu, ' ')).replace(/^[-. ]+/, '').replace(/^(.{0,38}\S)\s.*$/, (all, a) => (all.length > 40 ? a : all)).slice(0, 48);
@@ -385,6 +389,13 @@ async function pageRoute(req, res) {
   send(res, 200, { ok: true });
 }
 
+// The person cancels what was to happen at a certain time. It does not happen, from this moment on, and the session that was to do it
+// is told at once: it answers what is given up, or asks first when that is more than the person may have seen.
+function cancel(note, text = '') {
+  note.sent.cancel = { at: now(), until: note.sent.until };
+  note.sent.thread.push({ by: 'person', text, cancel: true, at: now() });
+  note.sent.state = 'sent'; note.sent.until = note.sent.after = undefined;
+}
 async function noteAction(req, res, owner, i, action) {
   const b = await body(req), notes = load(owner), note = notes[i], before = structuredClone(note);
   if (action === 'send') {
@@ -395,15 +406,23 @@ async function noteAction(req, res, owner, i, action) {
   } else if (action === 'answer') {
     const text = clean(b.text);
     if (!note.sent || !text) return send(res, 400, { error: note.sent ? 'text' : 'this note was not sent' });
+    if (note.sent.state === 'notdone') note.sent.cancel = undefined; // it was cancelled, and is wanted after all
     note.sent.thread.push({ by: 'person', text, at: now() }); note.sent.state = 'sent'; note.sent.after = note.sent.until = undefined; // an answer means: go on, whatever it waited for
+  } else if (action === 'cancel') {
+    if (note.sent?.state !== 'waiting') return send(res, 409, { error: 'only what waits for a time can be cancelled' });
+    cancel(note, clean(b.text));
   } else if (action === 'state') {
     if (!note.sent || !STATES.includes(b.state)) return send(res, 400, { error: 'state' });
     const text = clean(b.text), until = Date.parse(b.until);
+    if (b.state === 'cancelled' && !(text && note.sent.cancel)) return send(res, 400, { error: note.sent.cancel ? 'text: what is given up' : 'only the person cancels: they did not ask for it' });
     if (b.state === 'waiting' && !(text && until > Date.now() && until < Date.now() + WAIT_MAX)) return send(res, 400, { error: 'waiting needs a text, and a time to come (until) in the next 60 days' });
     note.sent.until = b.state === 'waiting' ? new Date(until).toISOString() : undefined;
-    if (text) note.sent.thread.push({ by: 'claude', text, checked: (b.state === 'done' && clean(b.checked)) || undefined, at: now() });
+    if (text) note.sent.thread.push({ by: 'claude', text, decided: (b.state === 'done' && clean(b.decided)) || undefined, checked: (b.state === 'done' && clean(b.checked)) || undefined, at: now() });
+    if (b.state === 'waiting') shelve(note, b);
+    if (['waiting', 'done', 'notdone'].includes(b.state)) note.sent.cancel = undefined; // it is kept, or over
+    if (b.state === 'cancelled') { note.sent.cancel.over = now(); b.state = 'notdone'; } // over without a result, like any that is not done, but because the person said so
     note.sent.state = b.state; if (b.state === 'question') note.points = pointsOf(b.points) || (choicesOf(b.choices) ? [{ choices: choicesOf(b.choices) }] : undefined);
-    if (b.state === 'notdone') { save(owner, notes); stopWaiting(note.id); }
+    if (b.state === 'notdone') { save(owner, notes); stopWaiting(note.id, note.sent.cancel ? CALLED_OFF : undefined); }
   } else if (action === 'point') {
     const p = note.points?.[b.i], text = clean(b.text), asks = note.sent?.state === 'question';
     if (!p || !(asks || (note.see && !note.sent))) return send(res, 400, { error: 'nothing to answer there' });
@@ -463,6 +482,11 @@ createServer(async (req, res) => {
     const note = { id: newId(), text, at: now(), by: who(b.by), ...(b.see && !b.to ? { see: true, points: pointsOf(b.points) || [{ choices: choicesOf(b.choices) }] } : {}) };
     // a session that cannot go on without the person: the answer comes back to it like a sent note
     if (b.ask && !b.to) Object.assign(note, { ask: true, points: note.points || pointsOf(b.points) || [{ choices: choicesOf(b.choices) }], sent: { to: sid, by: 'claude', state: 'question', at: note.at, thread: [] } });
+    // what a session means to look at later is a note too, so that nothing is planned out of the person's sight
+    if (b.until !== undefined && !b.to) {
+      const until = Date.parse(b.until); if (!(until > Date.now() && until < Date.now() + WAIT_MAX)) return send(res, 400, { error: 'until: a time to come, in the next 60 days' });
+      shelve(note, b); note.sent = { to: sid, by: note.by, state: 'waiting', at: note.at, until: new Date(until).toISOString(), thread: [] };
+    }
     if (b.to) note.sent = { to: b.to, by: note.by, state: 'sent', at: note.at, thread: [], after: b.after ? lastOpen(sid, b.to) : undefined };
     save(sid, [...load(sid), note]);
     if (!note.sent) log(sid, 'added', note, note.by);
@@ -487,6 +511,10 @@ createServer(async (req, res) => {
     return send(res, 200, notes[i]);
   }
   if (req.method === 'DELETE') {
+    if (notes[i].sent?.state === 'waiting') { // never without a word: something was going to happen
+      if (url.searchParams.get('by') === 'claude') return send(res, 409, { error: 'it waits for its time: answer in it, it is not removed' });
+      cancel(notes[i]); save(owner, notes); return send(res, 200, { ok: true, cancelled: true });
+    }
     const [gone] = notes.splice(i, 1); asksNoMore(gone);
     if (url.searchParams.get('by') !== 'claude' && OVER.includes(gone.sent?.state)) look(gone.sent.to); // its answer was read
     save(owner, notes); if (!['sent', 'done'].includes(gone.sent?.state)) log(hears(owner, gone), 'closed', gone, url.searchParams.get('by'));

@@ -3,12 +3,13 @@
 var ccnWords = (() => {
   // The colour says whose turn it is. In the order of the list: `place` 0 is on top. `open`: not over yet, so what comes after waits.
   const mix = (c) => `color-mix(in srgb,${c} 78%,var(--fg))`;
-  const YOU = 'var(--warn)', LOOK = 'color-mix(in srgb,#8a5cf6 74%,var(--fg))', NOW = 'var(--accent)', ITSELF = mix('#14a89b'), KEPT = mix('#e0609f');
+  const YOU = 'var(--warn)', LOOK = 'color-mix(in srgb,#8a5cf6 74%,var(--fg))', NOW = 'var(--accent)', ITSELF = mix('#14a89b'), KEPT = mix('#e0609f'), OFF = 'var(--fg2)';
   const kinds = {
     question: { colour: YOU, name: 'amber', place: 0, open: true, says: 'stopped until you answer' },
     see: { colour: LOOK, name: 'violet', place: 1, says: 'went on, check when you can' },
     done: { colour: 'var(--good)', name: 'green', place: 1, says: 'done ✓' },
     notdone: { colour: 'var(--bad)', name: 'red', place: 1, says: 'not done' },
+    cancelled: { colour: OFF, name: 'grey', place: 1, says: 'cancelled' }, // on the server a note that is not done, with who called it off
     working: { colour: NOW, name: 'blue', place: 2, open: true, says: 'working on it' },
     waiting: { colour: ITSELF, name: 'teal', place: 3, open: true, says: 'waits until {0}, then goes on by itself' },
     received: { colour: ITSELF, name: 'teal', place: 3, open: true, says: 'in the queue' },
@@ -21,6 +22,11 @@ var ccnWords = (() => {
     // a note
     'stopped until you answer': 'precisa da tua resposta', ', {0} to go': ', faltam {0}', 'went on, check when you can': 'avançou sem ti, vê quando puderes', 'you agreed ✓': 'concordaste ✓',
     'done ✓': 'feita ✓', 'not done': 'não foi feita', 'working on it': 'a trabalhar nela', 'waits until {0}, then goes on by itself': 'espera até {0} e segue sozinha', 'late since {0}': 'atrasada desde {0}', ', the session is offline': ', a sessão está desligada',
+    'cancelled': 'cancelada', 'cancelling, its session answers in a moment': 'a cancelar, a sessão já responde', 'cancelled, the session answers when it is back': 'cancelada, a sessão responde quando voltar',
+    'What for:': 'Para quê:', 'Decided:': 'Decidido:', 'Plan:': 'Plano:', 'Show the plan': 'Ver o plano', 'Hide the plan': 'Esconder o plano',
+    'Cancel what was set for {0}?': 'Cancelar o que está marcado para {0}?', 'The session says what is given up, and asks you first if it matters.': 'A sessão diz-te o que se perde e, se for importante, pergunta antes.', 'Why? (you can leave it empty)': 'Porquê? (podes deixar vazio)',
+    'Cancel it': 'Cancelar', 'Keep it': 'Manter', 'Cancel…': 'Cancelar…', 'Not started either: {0}': 'Também não começa: {0}', 'you: cancel it': 'tu: cancela',
+    'Not started: it waited for #{0}, which was cancelled.': 'Não começou: esperava pela #{0}, que foi cancelada.', 'Cancelled': 'Cancelado',
     'in the queue': 'na fila', 'in the queue, {0} before it': 'na fila, {0} à frente', 'sent': 'enviada', 'waiting, the session is offline': 'na fila, a sessão está desligada', 'waiting until #{0} is done': 'espera que a #{0} acabe',
     'opening the fork…': 'a abrir o fork…', 'not assigned': 'guardada', 'fork of {0}': 'fork de {0}', 'Shows the note it waits for': 'Mostra a nota por que espera', 'Open this conversation': 'Abrir esta conversa',
     'Show {0} earlier': 'Ver anteriores ({0})', 'Hide earlier': 'Esconder anteriores', 'Checked:': 'Verificado:', 'you': 'tu', 'you: ': 'tu: ',

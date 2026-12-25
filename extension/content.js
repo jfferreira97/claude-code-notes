@@ -73,6 +73,8 @@
     .pt .a{color:var(--good);font-weight:500;font-variation-settings:var(--strong);overflow-wrap:anywhere}.pt .a.me{color:var(--fg)}.pt .a + .chg{margin-left:8px}
     .sent .st{font-size:12px;font-weight:500;font-variation-settings:var(--strong);color:var(--c)}
     .sent .say{cursor:text;margin-top:3px;white-space:pre-wrap;overflow-wrap:anywhere}.sent .say.me,.sent .say.chk{color:var(--fg2)}
+    .lnks{display:flex;gap:14px}.sent .say.why{color:var(--fg2)}.say b{font-weight:500;font-variation-settings:var(--strong)}
+    .callo{margin-top:8px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--c) 9%,transparent);cursor:default}.callo .bs{margin-top:8px}.callo .callit{color:var(--bad)}.callo button:disabled{opacity:.5}
     .field{border:1px solid var(--line);border-radius:10px;background:var(--fill)}.field:focus-within{border-color:color-mix(in srgb,var(--fg) 30%,transparent)}
     textarea{all:unset;display:block;box-sizing:border-box;width:100%;padding:6px 10px;white-space:pre-wrap;overflow-wrap:anywhere;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent;cursor:text}
     textarea::placeholder{color:var(--ph)}.sent .field{margin-top:6px;border-radius:8px}.sent textarea{padding:4px 8px}
@@ -155,7 +157,7 @@
   // what waits for the person first, then what they have to read, then what is under way, then their own list
   // once the person has moved one, the order is theirs: a note that came later stands after the one it would have followed
   const shown = () => {
-    const turn = (n) => kinds[n.sent?.state || (n.see ? 'see' : 'kept')].place, own = notes.filter((n) => !closing.has(n.id) && !(sure(n) && n.points.every((p) => Date.now() - Date.parse(p.answer.at) > 600_000))).sort((a, b) => turn(a) - turn(b)), out = own.filter((n) => n.pos != null).sort((a, b) => a.pos - b.pos);
+    const turn = (n) => kinds[kindOf(n)]?.place ?? 3, own = notes.filter((n) => !closing.has(n.id) && !(sure(n) && n.points.every((p) => Date.now() - Date.parse(p.answer.at) > 600_000))).sort((a, b) => turn(a) - turn(b)), out = own.filter((n) => n.pos != null).sort((a, b) => a.pos - b.pos);
     if (out.length) own.forEach((n, i) => { if (n.pos == null) out.splice(out.indexOf(own[i - 1]) + 1, 0, n); });
     return out.length ? out : own;
   };
@@ -198,14 +200,17 @@
   // ---- sending a note to a session of the group
   const late = (n) => n.sent?.state === 'waiting' && Date.now() - Date.parse(n.sent.until) > 600_000; // its time came and nobody took it up
   const soon = (iso) => (new Date(iso).toDateString() === new Date().toDateString() ? new Date(iso).toLocaleTimeString(ccnWords.locale, { hour: '2-digit', minute: '2-digit' }) : when(iso));
+  // the kind of a note: one the person called off is not done on the server, and says why it is not
+  const kindOf = (n) => (n.sent ? (n.sent.state === 'notdone' && n.sent.cancel ? 'cancelled' : n.sent.state) : n.see ? 'see' : 'kept');
   const stateOf = (n) => {
     const s = ccn.groupOf(n.sent.to)?.sessions.find((x) => x.id === n.sent.to), q = n.sent.before;
     if (s?.opening && n.sent.state === 'sent') return T('opening the fork…');
+    if (n.sent.cancel && ['sent', 'received', 'working'].includes(n.sent.state)) return T(s && !s.online ? 'cancelled, the session answers when it is back' : 'cancelling, its session answers in a moment');
     if (n.sent.state === 'waiting') return late(n) ? T('late since {0}', soon(n.sent.until)) + (s?.online ? '' : T(', the session is offline')) : T(kinds.waiting.says, soon(n.sent.until));
     if (n.sent.held) return T('waiting until #{0} is done', n.sent.after);
     if (q && s?.online) return T('in the queue, {0} before it', q);
     if (n.sent.state === 'sent' && s && !s.online) return T('waiting, the session is offline');
-    return T(kinds[n.sent.state]?.says || n.sent.state) + (n.sent.state === 'question' && n.points?.length > 1 ? T(', {0} to go', n.points.filter((p) => !p.answer).length) : '');
+    return T(kinds[kindOf(n)]?.says || n.sent.state) + (n.sent.state === 'question' && n.points?.length > 1 ? T(', {0} to go', n.points.filter((p) => !p.answer).length) : '');
   };
   // the last note of a fork, done: closing it closes the fork (the server does it)
   const endsFork = (n) => n.sent?.state === 'done' && ccn.forks && !!ccn.groupOf(n.sent.to)?.sessions.find((s) => s.id === n.sent.to)?.fork && notes.filter((x) => x.sent?.to === n.sent.to).length === 1;
@@ -216,9 +221,18 @@
     const where = !me || ccn.groupOf(sid) ? (me || !ccn.groupOf(s.to) ? '→ ' + name : `<button class="to-s" data-open="${s.to}" title="${T('Open this conversation')}">→ ${name}</button>`) + ' · ' : ''; // the same words on the page of every session of the group
     // the last answer counts, with what was said after it; the ones before it are folded away
     const last = s.thread.findLastIndex((t) => t.by === 'claude'), before = Math.max(0, last), all = older.has(n.id), thread = all ? s.thread : s.thread.slice(before);
-    return `<div class="sent ${s.state}"><span class="st">${where}${s.held ? `<span class="ref" title="${T('Shows the note it waits for')}">${esc(stateOf(n))}</span>` : esc(stateOf(n))}</span>${before ? `<div><button class="old lnk">${all ? T('Hide earlier') : T('Show {0} earlier', before)}</button></div>` : ''}${thread.map((t) => t.points && n.points ? pointsHtml(n) : `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? esc(ccnWords.said(t.text)) : T('you: ') + esc(t.text)}</div>${t.checked ? `<div class="say chk"><b>${T('Checked:')}</b> ${esc(t.checked)}</div>` : ''}`).join('')}${ask
+    const line = (head, text, more = 'chk') => (text ? `<div class="say ${more}"><b>${T(head)}</b> ${esc(text)}</div>` : ''), waits = s.state === 'waiting';
+    return `<div class="sent ${s.state}"><span class="st">${where}${s.held ? `<span class="ref" title="${T('Shows the note it waits for')}">${esc(stateOf(n))}</span>` : esc(stateOf(n))}</span>${line('What for:', n.why, 'why')}${before ? `<div><button class="old lnk">${all ? T('Hide earlier') : T('Show {0} earlier', before)}</button></div>` : ''}${thread.map((t) => t.points && n.points ? pointsHtml(n) : `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? esc(ccnWords.said(t.text)) : t.cancel ? T('you: cancel it') + (t.text ? '. ' + esc(t.text) : '') : T('you: ') + esc(t.text)}</div>${line('Decided:', t.decided, 'dec')}${line('Checked:', t.checked)}`).join('')}${waits && plans.has(n.id) ? line('Plan:', n.plan) : ''}${waits && asking === n.id ? cancelHtml(n) : ask
       ? `<div class="field"><textarea class="reply" rows="1" maxlength="4000" placeholder="${T('Answer, Enter sends')}"></textarea></div>`
-      : ['done', 'notdone', 'waiting'].includes(s.state) ? `<div><button class="more lnk">${T('Reply')}</button></div>` : ''}</div>`;
+      : ['done', 'notdone', 'waiting'].includes(s.state) ? `<div class="lnks"><button class="more lnk">${T('Reply')}</button>${waits ? `<button class="off1 lnk">${T('Cancel…')}</button>` : ''}${waits && n.plan ? `<button class="plan lnk">${T(plans.has(n.id) ? 'Hide the plan' : 'Show the plan')}</button>` : ''}</div>` : ''}</div>`;
+  }
+  // Calling off what waits for its time: what it was for is in the note above, and what falls with it is said here. The reason goes to
+  // the session, which answers what is given up.
+  const plans = new Set(), reasons = new Map(); // the plans that are open; note id -> the reason being typed
+  function cancelHtml(n) {
+    const falls = notes.filter((x) => x.sent?.after === n.id && ['sent', 'received'].includes(x.sent.state));
+    return `<div class="callo"><div class="lead">${T('Cancel what was set for {0}?', esc(soon(n.sent.until)))}</div><div class="rest">${T('The session says what is given up, and asks you first if it matters.')}${falls.map((x) => `<br>${T('Not started either: {0}', esc('#' + x.id + ' ' + x.text.split('\n')[0].slice(0, 60)))}`).join('')}</div>
+      <div class="field"><textarea class="reason" rows="1" maxlength="4000" placeholder="${T('Why? (you can leave it empty)')}"></textarea></div><div class="bs"><button class="callit">${T('Cancel it')}</button><button class="main keep">${T('Keep it')}</button></div></div>`;
   }
   // what waits for a word of the person: one thing or several, each with the buttons the session found fitting, and always room for
   // their own words. An answered one folds to a line, so what is left stands out.
@@ -332,10 +346,10 @@
     }
     if (!changed && (editing || busy || typing)) return; // never redraw under the person's typing, dragging or resizing
     const dock = is === 'dock', shut = dock && !open;
-    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + n.sent.state + (late(n) ? ' late' : '') : n.see ? 'see' + (sure(n) ? ' sure' : '') : ''}"><div class="txt" title="${T('Double-click to edit. Drag right to send, left to close, up or down to move')}">${n.see ? twoTone(n.text) : esc(n.text)}</div><button class="exp lnk" hidden>${T(full.has(n.id) ? 'Show less' : 'Show more')}</button>
-      <div class="meta"><span title="${esc(ccn.groupOf(sid) ? T('Written in {0}', ccn.nameOf(n.from || sid)) : '')}">${n.by === 'claude' ? 'Claude' : T('you')}</span><span>${when(n.at)}</span><span class="nid" title="${T('Click to copy')}">#${n.id}</span>${ccn.groupOf(sid) && !n.sent && !n.see ? `<span class="free">${T(kinds.kept.says)}</span>` : ''}</div>${n.see && !n.sent ? seeHtml(n) : ''}${n.sent ? sentHtml(n) : ''}${n.points && !n.sent?.thread.some((t) => t.points) ? pointsHtml(n) : ''}${asking === n.id
+    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + kindOf(n) + (late(n) ? ' late' : '') : n.see ? 'see' + (sure(n) ? ' sure' : '') : ''}"><div class="txt" title="${T('Double-click to edit. Drag right to send, left to close, up or down to move')}">${n.see ? twoTone(n.text) : esc(n.text)}</div><button class="exp lnk" hidden>${T(full.has(n.id) ? 'Show less' : 'Show more')}</button>
+      <div class="meta"><span title="${esc(ccn.groupOf(sid) ? T('Written in {0}', ccn.nameOf(n.from || sid)) : '')}">${n.by === 'claude' ? 'Claude' : T('you')}</span><span>${when(n.at)}</span><span class="nid" title="${T('Click to copy')}">#${n.id}</span>${ccn.groupOf(sid) && !n.sent && !n.see ? `<span class="free">${T(kinds.kept.says)}</span>` : ''}</div>${n.see && !n.sent ? seeHtml(n) : ''}${n.sent ? sentHtml(n) : ''}${n.points && !n.sent?.thread.some((t) => t.points) ? pointsHtml(n) : ''}${asking === n.id && n.sent?.state !== 'waiting'
       ? `<div class="ask">${T(endsFork(n) ? 'Close it and its fork?' : 'Close?')} <button class="yes">${T('Yes')}</button><button class="no">${T('No')}</button></div>`
-      : `<div class="acts"><button class="ib go" title="${T(n.sent ? 'Send again, or to another session' : 'Send to a session')}" aria-label="${T('Send this note to a session')}">${PLANE}</button><button class="ib x" title="${T('Close this note')}" aria-label="${T('Close this note')}">${CROSS}</button></div>`}</li>`;
+      : `<div class="acts"><button class="ib go" title="${T(n.sent ? 'Send again, or to another session' : 'Send to a session')}" aria-label="${T('Send this note to a session')}">${PLANE}</button><button class="ib x" title="${T(n.sent?.state === 'waiting' ? 'Cancel…' : 'Close this note')}" aria-label="${T(n.sent?.state === 'waiting' ? 'Cancel…' : 'Close this note')}">${CROSS}</button></div>`}</li>`;
     const count = shown().length, title = `${T('Notes')}${count ? ` <b>${count}</b>` : ''}`;
     const html = `<div class="card ${dock ? 'dock' : 'float'}${shut ? ' shut' : ''}"><div class="head" title="${T('Drag to a side panel, or anywhere')}">${dock ? `<button class="t fold" title="${T(shut ? 'Show the notes' : 'Fold the notes')}" aria-expanded="${!shut}">${title}${DOWN}${shut ? warn : ''}</button><span style="flex:1"></span>` : `<span class="t">${title}</span>`}<button class="ib where" title="${T('Where the notes are')}" aria-label="${T('Where the notes are')}">${{ left: LEFT, right: RIGHT, float: FLOAT }[mode]}</button>${dock ? '' : `<button class="ib min" title="${T('Minimize')}" aria-label="${T('Minimize')}">${MINUS}</button>`}</div>
       ${shut ? '' : `${off.length ? `<div class="off"><span>${T('claude.ai changed its page. These may not work: {0}.', esc(off.map((x) => T(x)).join(', ')))}</span><button class="ib hush" title="${T('Hide this')}" aria-label="${T('Hide this')}">${CROSS}</button></div>` : ''}${err ? `<div class="err">${esc(err)}</div>` : ''}
@@ -364,7 +378,8 @@
       const exp = li.querySelector('.exp');
       if (full.has(id) || txt.scrollHeight > txt.clientHeight + 2) exp.hidden = false;
       exp.onclick = () => { if (!full.delete(id)) full.add(id); draw(); };
-      const x = li.querySelector('.x'); if (x) x.onclick = () => { asking = id; draw(); };
+      const askClose = () => { asking = id; lastHtml = ''; draw(); root.querySelector(`li[data-id="${id}"] .callo`)?.scrollIntoView({ block: 'nearest' }); };
+      const x = li.querySelector('.x'); if (x) x.onclick = () => askClose();
       const no = li.querySelector('.no'); if (no) no.onclick = () => { asking = null; draw(); };
       const yes = li.querySelector('.yes'), shutNote = () => {
         asking = null;
@@ -374,7 +389,18 @@
       };
       if (yes) yes.onclick = shutNote;
       const go = li.querySelector('.go'); if (go) go.onclick = () => sendMenu(go, () => n.text, (to, after) => tell(`/s/${sid}/notes/${id}/send`, 'POST', { to, after, by: 'person' }), id);
-      slide(li, n, shutNote, () => go?.click());
+      slide(li, n, n.sent?.state === 'waiting' ? askClose : shutNote, () => go?.click());
+      const off1 = li.querySelector('.off1'); if (off1) off1.onclick = askClose;
+      const plan = li.querySelector('.plan'); if (plan) plan.onclick = () => { if (!plans.delete(id)) plans.add(id); draw(); };
+      const why = li.querySelector('.reason');
+      if (why) {
+        const fitWhy = () => { why.style.height = 'auto'; why.style.height = Math.min(why.scrollHeight + 2, 160) + 'px'; }, back = () => { typing = false; asking = null; reasons.delete(id); lastHtml = ''; draw(); };
+        const off = async () => { typing = false; const b = li.querySelector('.callit'); b.disabled = why.disabled = true; if (await tell(`/s/${sid}/notes/${id}/cancel`, 'POST', { text: why.value.trim(), by: 'person' })) { asking = null; reasons.delete(id); } lastHtml = ''; draw(); };
+        why.value = reasons.get(id) || ''; fitWhy();
+        why.onfocus = () => { typing = true; }; why.onblur = () => { typing = false; }; why.oninput = () => { reasons.set(id, why.value); fitWhy(); }; why.onkeypress = why.onkeyup = (e) => e.stopPropagation();
+        why.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); back(); } if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); off(); } };
+        li.querySelector('.callit').onclick = off; li.querySelector('.keep').onclick = back;
+      }
       // to the conversation that has the note, the way a click on it in the list goes there
       const to = li.querySelector('.to-s'); if (to) to.onclick = (e) => { e.stopPropagation(); const path = '/code/' + to.dataset.open, a = document.querySelector(`${ccn.page?.sidebar || 'body'} a[href="${path}"]`); if (a) a.click(); else location.href = path; };
       const old = li.querySelector('.old.lnk'); if (old) old.onclick = () => { if (!older.delete(id)) older.add(id); draw(); };
@@ -540,13 +566,13 @@
         m.preventDefault(); const d = m.clientX - x0, a = Math.abs(d), side = d > 0 ? 'send' : 'shut';
         dx = Math.sign(d) * (a < far ? a : Math.min(far + (a - far) * .4, W * .6)); // past the point it gets heavier
         li.style.transform = `translateX(${dx}px) rotate(${(dx / W * 1.6).toFixed(2)}deg)`; under.style.setProperty('--p', Math.min(1, a / far).toFixed(3));
-        if (!under.classList.contains(side)) under.innerHTML = `<span class="lb">${d > 0 ? PLANE + T('Send') : CROSS + (endsFork(n) ? `<span>${T('Close it')}<br>${T('and its fork')}</span>` : T('Close'))}</span>`;
+        if (!under.classList.contains(side)) under.innerHTML = `<span class="lb">${d > 0 ? PLANE + T('Send') : CROSS + (endsFork(n) ? `<span>${T('Close it')}<br>${T('and its fork')}</span>` : T(n.sent?.state === 'waiting' ? 'Cancel…' : 'Close'))}</span>`;
         under.className = `under ${side}${a >= far ? ' armed' : ''}`;
       };
       move(first);
       track('grabbing', move, async (kept) => {
         const go = kept && Math.abs(dx) >= far, at = li.style.transform || 'none'; busy = true; // no redraw until it has come to rest
-        if (go && dx < 0) {
+        if (go && dx < 0 && n.sent?.state !== 'waiting') {
           await play(li, [{ transform: at }, { transform: `translateX(${-W - 24}px) rotate(-2deg)` }], 190, 'cubic-bezier(.4,0,1,1)');
           li.style.boxSizing = 'border-box'; li.style.overflow = 'hidden'; // and the ones below move up
           const flat = { height: '0px', paddingTop: '0px', paddingBottom: '0px', marginBottom: li.nextElementSibling ? '-6px' : '0px' };
@@ -555,7 +581,7 @@
         }
         li.style.transform = ''; play(under, [{ opacity: 1 }, { opacity: 0 }], 260);
         const a = await play(li, [{ transform: at }, { transform: 'none' }], 300, 'cubic-bezier(.2,1.5,.4,1)'); // a small spring
-        a.cancel(); busy = false; under.remove(); li.classList.remove('slid'); if (go) send();
+        a.cancel(); busy = false; under.remove(); li.classList.remove('slid'); if (go) (dx < 0 ? shutNote : send)();
       });
     };
   }
@@ -699,7 +725,7 @@
     const m = location.pathname.match(/\/code\/(session_[A-Za-z0-9]+)/);
     const next = m ? m[1] : null;
     if (next === sid) return;
-    sid = next; notes = []; err = ''; editing = null; draft = ''; draftSel = null; typing = false; loaded = false; asking = null; closing.clear(); replies.clear(); replying.clear(); saying.clear(); full.clear(); older.clear(); closeTos(); peek = false;
+    sid = next; notes = []; err = ''; editing = null; draft = ''; draftSel = null; typing = false; loaded = false; asking = null; closing.clear(); replies.clear(); replying.clear(); saying.clear(); plans.clear(); reasons.clear(); full.clear(); older.clear(); closeTos(); peek = false;
     clearInterval(timer);
     if (sid) { refresh(); timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS); } else draw();
   }

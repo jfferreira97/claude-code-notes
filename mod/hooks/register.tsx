@@ -80,20 +80,56 @@ async function pickUp($: EngineInterface) {
     if (queued.has(n.id) || !n.sent) continue
     queued.add(n.id)
     const from = g?.sessions.find(s => s.id === n.from)?.name
-    const said = n.sent.thread.map(t => (t.by === 'claude' ? 'You answered: ' : 'The person answered: ') + t.text).join('\n')
+    const said = n.sent.thread.map(t => t.cancel ? 'The person CANCELLED it' + (t.text ? ', because: ' + t.text : ', and gave no reason') : (t.by === 'claude' ? 'You answered: ' : 'The person answered: ') + t.text).join('\n')
     const sender = n.sent.by === 'claude' ? `Claude, in the session "${from ?? 'another session'}" of this group,` : 'The person'
     await setState($, n.id, 'received')
+    if (n.sent.cancel) { void $.prompt.submit({ text: calledOff(n, said) }).catch(() => { queued.delete(n.id) }); continue }
     void $.prompt.submit({
       text: `[sent note ${n.id}] ` + (n.see ? 'The person answered what you decided without them. It is not what you went on with: put it right, also in what was built on it since. You had written:'
         : n.ask ? 'The person answered what you asked in a note, so go on with that work. You had asked:'
           : `${sender} sent this session a sticky note to work on now${from && n.sent.by !== 'claude' ? ` (written on the page of "${from}")` : ''}:`) + `\n\n${n.text}` +
         (said ? `\n\nSo far on this note:\n${said}` : '') +
+        (n.why ? `\n\nWhat it is for, as the person was told: ${n.why}` : '') + (n.plan ? `\n\nWhat you planned to do then:\n${n.plan}` : '') +
         (n.sent.until ? `\n\nThe time this note waited for has come (${n.sent.until}): go on with it now.` : '') +
+        (n.why ? ' The person was not there while it waited, so the answer has to stand on its own: in the text what happened, in plain words and with the number that matters; in "decided" what follows from it for what it was for (which way it goes now, what you did about it), or that nothing changes and why.' : '') +
         `\n\nDo it. When finished, answer in the note itself with the note tool, in the language of the note, in 2 or 3 short lines at most (more than 450 characters is refused; what more there is to say goes in the conversation): action "done" (what was done, and in "checked" how you made sure of it), ` +
-        `"question" (what you need to know; the answer comes back here as a new prompt), "waiting" (with "until": you can only go on at a certain time, and need nothing from the person; the note wakes you then), or "notdone" (it failed, or will not be done). Note id: ${n.id}. The person reads the answer there.`,
+        `"question" (what you need to know; the answer comes back here as a new prompt), "waiting" (with "until" and "why": you can only go on at a certain time, and need nothing from the person; the note wakes you then), or "notdone" (it failed, or will not be done). Note id: ${n.id}. The person reads the answer there.`,
     }).catch(() => { queued.delete(n.id) })
   }
 }
+
+// The person called off what a note waited for. They may not see all that falls with it, so they hear that from the session that was to
+// do it: at once and in two lines when little is lost, and as one question, before anything is stopped for good, when it is more.
+const calledOff = (n: Note, said: string) => {
+  const asked = n.sent?.thread.at(-1)?.cancel !== true
+  return `[sent note ${n.id}] The person cancelled what this note waited for (it was set for ${n.sent?.cancel?.until}), and it will not wake you then any more:\n\n${n.text}` +
+    (n.why ? `\n\nWhat it was for, as they were told: ${n.why}` : '') + (n.plan ? `\n\nWhat you planned to do then:\n${n.plan}` : '') + `\n\nSo far on this note:\n${said}\n\n` +
+    (asked
+      ? 'You asked about it and they have answered: do what they say now, without arguing again. If it stays cancelled, stop what runs only for it and answer "cancelled". If it is kept, answer "waiting" with "until" and "why" (if that time has passed, do it now and answer "done").'
+      : 'Do not do the work itself. First work out what is really given up: what they will not know or cannot decide without it, what then stays as it is today, and what else rests on it (other notes, another session, a program that runs only for it). Take their reason seriously: it may be right, and then say so.\n' +
+        '- Little is lost, or their reason holds: stop what runs only for this (only what you started yourself, and nothing that something else uses) and answer "cancelled": what stops, and what they give up by it, or that nothing is lost.\n' +
+        '- It costs something they may not have seen, or their reason rests on something that is not so: stop nothing yet and answer "question", once: what they would lose and what you would do, with "choices" such as cancel it anyway, keep it as it was, and a smaller or later version if there is one that makes sense.\n' +
+        'If the reason says something that holds for later work too, put it on your sheet.') +
+    `\nAnswer with the note tool, in the language of the note, in 2 or 3 short plain lines. Note id: ${n.id}. The person reads the answer there.`
+}
+
+// What is planned for later has to be where the person sees it: in a note, with what it is for. A task set for one certain time, more than
+// an hour away, is therefore not made with the scheduling tools. Rounds that repeat, and a look at something within the hour, are.
+const HOUR = 3600_000
+const zoned = (t: string) => { const m = /^(.+?)\[([\w/+-]+)\]$/.exec(t), local = m ? Date.parse(m[1] + 'Z') : NaN; if (!m || isNaN(local)) return Date.parse(t)
+  try { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: m[2], hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(local)).map(x => [x.type, x.value])); return 2 * local - Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}Z`) } catch { return NaN } }
+const onceAt = (tool: string, a: { at?: string; delay_minutes?: number; run_once_at?: string; recurring?: boolean; cron?: string }): number | undefined => {
+  if (tool.endsWith('__send_later')) return a.delay_minutes ? Date.now() + a.delay_minutes * 60_000 : zoned(a.at ?? '')
+  if (tool !== 'CronCreate') return a.run_once_at ? zoned(a.run_once_at) : undefined
+  if (a.recurring !== false) return undefined
+  const [min = NaN, hour = NaN, day = NaN, month = NaN] = String(a.cron ?? '').trim().split(/\s+/).map(Number), d = new Date() // in the time of this machine
+  if (isNaN(min) || isNaN(hour)) return undefined
+  const t = new Date(d.getFullYear(), isNaN(month) ? d.getMonth() : month - 1, isNaN(day) ? d.getDate() : day, hour, min)
+  if (t.getTime() < d.getTime()) { if (isNaN(day)) t.setDate(t.getDate() + 1); else if (isNaN(month)) t.setMonth(t.getMonth() + 1); else t.setFullYear(t.getFullYear() + 1) }
+  return t.getTime()
+}
+const INSTEAD = 'Not set: what is planned for one certain time goes in a sticky note, so that the person sees it, knows what it is for and can call it off. Use the note tool, action "waiting": "text" (what you will look at or do then, in one or two plain lines), ' +
+  '"why" (what they will know or can decide with the result), "until" (the time, with its zone) and "plan" (what you have to know then: paths, commands, what was agreed). Give the "id" if it goes on with a note you have, none for a new one. It wakes you at that time like a scheduled message.'
 
 // Every note gets an answer. If a turn ends without one it may have been forgotten: a while later the session is asked, once. If it
 // then stays silent the note says so, and waits for the person like any question. With work of its own still running in the
@@ -115,7 +151,7 @@ async function unanswered($: EngineInterface) {
   reminded.add(n.id)
   void $.prompt.submit({
     text: `${REMIND} An automatic check by the notes extension; nobody wrote this and nothing is wrong. Note ${n.id} is still "working on it", and your turn ended without an answer in it:\n\n${n.text.slice(0, 500)}\n\n` +
-      'If that work is over, answer in the note now with the note tool: "done" (with "checked"), "question", "waiting" (with "until") or "notdone". If it goes on in the background, leave the note as it is, say so in one short line, and answer in it when that ends. Start nothing new for this.',
+      'If that work is over, answer in the note now with the note tool: "done" (with "checked"), "question", "waiting" (with "until" and "why"), "notdone", or "cancelled" if the person called it off. If it goes on in the background, leave the note as it is, say so in one short line, and answer in it when that ends. Start nothing new for this.',
   }).catch(() => { reminded.delete(n.id) })
 }
 
@@ -351,7 +387,7 @@ const NOTE_TOOL: Parameters<EngineInterface['tool']['register']>[0] = {
     'must not forget (a reminder for in 2-3 days, a decision waiting on them, an open item). action "add" (text), "edit" (id, text), ' +
     '"remove" (id, once it is done or no longer needed), "list". One short line each, in the person\'s language: nothing longer than 450 characters is taken, in any note. The ones of this session are in the system prompt; change one written in another session only if the person asks. ' +
     'For a note SENT to this session to work on: "done", "question", "waiting" or "notdone" (id, text) puts your answer in the note, in 2 or 3 short lines; "done" also needs "checked". Leave the note there, the person closes it. ' +
-    '"waiting" is for work that is agreed and can only go on at a certain time (a test that ends tomorrow): the text says what it waits for, "until" when. It wakes you then, so schedule nothing yourself. "notdone" only when it failed or will not be done; "question" only when the person has to answer. ' +
+    '"waiting" is for what can only be done or looked at at a certain time (a test that ends tomorrow): the text says what will happen then, "why" what the person will know or can decide with it, "until" when, "plan" what you need to know then. With the id of a note sent to you it is your answer there; without id it makes a new note of yours. It wakes you then: every one-time task for later goes this way, never through a scheduling tool, so that the person sees it. Its "done" also needs "decided". "cancelled" (id, text: what is given up) only when the person called off a note that waited. "notdone" only when it failed or will not be done; "question" only when the person has to answer. ' +
     '"send" (to, and id or text) hands a note to another session of the group, which starts working on it; only for work the person wants done there. ' +
     'WHEN THE PERSON IS NOT THERE (a round on a schedule, the night) and you decide something they could correct and later work will rest on: "decided" (text), and go on working. First line: what you decided. ' +
     'Below it: why, and what it takes to undo. It must be clear to someone who did not read this conversation. One decision a note, never a result, at most 3 open. Until they answer it is not settled: ' +
@@ -360,12 +396,15 @@ const NOTE_TOOL: Parameters<EngineInterface['tool']['register']>[0] = {
   isDeferred: false,
   inputSchema: {
     type: 'object',
-    properties: { action: { type: 'string', enum: ['add', 'edit', 'remove', 'list', 'done', 'question', 'waiting', 'notdone', 'decided', 'send'] }, id: { type: 'string' }, text: { type: 'string' },
+    properties: { action: { type: 'string', enum: ['add', 'edit', 'remove', 'list', 'done', 'question', 'waiting', 'notdone', 'cancelled', 'decided', 'send'] }, id: { type: 'string' }, text: { type: 'string' },
       choices: { type: 'array', items: { type: 'string' }, maxItems: 4, description: 'question, decided: the buttons, a few words each' },
       questions: { type: 'array', maxItems: 5, description: 'question, decided: several things to answer one by one, below the text',
         items: { type: 'object', properties: { text: { type: 'string' }, choices: { type: 'array', items: { type: 'string' }, maxItems: 4 } }, required: ['text'], additionalProperties: false } },
       checked: { type: 'string', description: 'done: how you made sure that it is right (what you ran, opened or compared, with the result), in a few words; or that you could not check it, and why' },
       until: { type: 'string', description: 'waiting: when to go on, with the time zone, like 2027-01-31T21:40:00Z' },
+      why: { type: 'string', description: 'waiting: what it is for, in one short plain line for the person: what they will know, or what will be decided, with the result' },
+      plan: { type: 'string', description: 'waiting: what you need to know to do it then, if this conversation is gone by that time (paths, commands, what was agreed), in the language of the note; the person can open it. At most 3000 characters' },
+      decided: { type: 'string', description: 'done, for a note that waited for its time: what follows from the result, which way it goes now and why; or that nothing changes' },
       to: { type: 'string', description: 'send: the name of the session, as the group lists it' } },
     required: ['action'],
     additionalProperties: false,
@@ -417,6 +456,12 @@ export const register: Register = on => {
     return next(e)
   })
 
+  on('tool.call', { tool: /^(mcp__claude-code-remote__(send_later|create_trigger|update_trigger)|CronCreate)$/ }, async ($, e, next) => {
+    const at = onceAt(e.tool, e as Parameters<typeof onceAt>[1])
+    if (!(at !== undefined && at - Date.now() > HOUR)) return next(e)
+    try { await list($) } catch { return next(e) } // no notes server: better out of sight than not at all
+    return { deny: INSTEAD }
+  })
   on('tool.call', { tool: WORK }, async ($, e, next) => {
     const r = await next(e)
     if (!r.deny && !r.isReadOnly) await mark($, t => ({ ...t, changed: Date.now() })).catch(() => {})
@@ -500,10 +545,11 @@ export const register: Register = on => {
 
   on('tool.run', { tool: 'mcp__session-notes__note' }, async ($, e) => {
     // the tool's arguments sit flat on the event, beside `tool`
-    const a = e as unknown as { action?: string; id?: string; text?: string; to?: string; until?: string; checked?: string; choices?: string[]; questions?: { text: string; choices?: string[] }[] }
+    const a = e as unknown as { action?: string; id?: string; text?: string; to?: string; until?: string; why?: string; plan?: string; decided?: string; checked?: string; choices?: string[]; questions?: { text: string; choices?: string[] }[] }
     const asks = { choices: a.choices, points: a.questions }
     const text = String(a.text ?? '').trim()
-    const long = Math.max(text.length, String(a.checked ?? '').trim().length)
+    const said = (x?: string) => String(x ?? '').trim(), checked = said(a.checked), why = said(a.why), plan = said(a.plan), decided = said(a.decided)
+    const long = Math.max(text.length, checked.length, why.length, decided.length)
     if (long > NOTE_MAX) return { deny: `too long to read in a note (${long} characters, ${NOTE_MAX} at most): 2 or 3 short lines with what the person has to know. The rest goes in the conversation; for another session, in a file whose path the note gives.` }
     try {
       let msg = ''
@@ -520,13 +566,19 @@ export const register: Register = on => {
         if (!text) return { deny: 'text is required' }
         const n = (await api($, '/notes', 'POST', { text, by: 'claude', ...asks, ...(a.action === 'decided' ? { see: true } : { ask: true }) })) as Note
         msg = a.action === 'decided' ? `note ${n.id} is there for the person: go on working` : `asked in note ${n.id}: the answer comes back here as a new prompt`
-      } else if (a.action === 'done' || a.action === 'notdone' || a.action === 'question' || a.action === 'waiting') {
-        if (!a.id || !text) return { deny: 'id and text are required' }
-        const checked = String(a.checked ?? '').trim()
+      } else if (a.action === 'done' || a.action === 'notdone' || a.action === 'question' || a.action === 'waiting' || a.action === 'cancelled') {
+        if (!text || (!a.id && a.action !== 'waiting')) return { deny: 'id and text are required' }
+        const n = a.id ? (await list($)).find(x => x.id === a.id) : undefined
         if (a.action === 'done' && !checked) return { deny: 'say in "checked" how you made sure of it, or that you could not check it and why' }
+        if (a.action === 'done' && n?.why && !decided) return { deny: `this note waited for its time so that the person would know: "${n.why}". Say in "decided" what follows from the result, or that nothing changes and why` }
         const until = String(a.until ?? '')
         if (a.action === 'waiting' && !/(Z|[+-]\d\d:?\d\d)$/.test(until)) return { deny: 'say in "until" when to go on, with the time zone, like 2027-01-31T21:40:00Z' }
-        await setState($, a.id, a.action, text, checked || undefined, a.action === 'question' ? asks : a.action === 'waiting' ? { until } : undefined); msg = 'answered in note ' + a.id + (a.action === 'waiting' ? `: it comes back here as a new prompt at ${new Date(until).toISOString()}` : '')
+        if (a.action === 'waiting' && !why && !n?.why) return { deny: 'say in "why" what it is for: what the person will know, or what will be decided, with the result' }
+        if (plan.length > 3000) return { deny: `the plan has ${plan.length} characters, 3000 at most: put the rest in a file and give its path` }
+        const more = { until, why: why || undefined, plan: plan || undefined }
+        if (!a.id) msg = 'added note ' + ((await api($, '/notes', 'POST', { text, by: 'claude', ...more })) as Note).id
+        else { await setState($, a.id, a.action, text, checked || undefined, a.action === 'question' ? asks : a.action === 'waiting' ? more : a.action === 'done' ? { decided: decided || undefined } : undefined); msg = 'answered in note ' + a.id }
+        msg += (a.action === 'waiting' ? `: it comes back here as a new prompt at ${new Date(until).toISOString()}` : '')
       } else if (a.action === 'send') {
         const g = await group($), want = String(a.to ?? '').trim().toLowerCase(), me = await sessionId($)
         const to = g?.sessions.find(s => s.id !== me && (s.name.toLowerCase() === want || s.id === a.to))
@@ -595,7 +647,7 @@ export const register: Register = on => {
       (g ? `SESSION GROUP: this session is one of a group of lasting sessions the person keeps on claude.ai: ${g.sessions.map(label).join(', ')}. ` +
         'The master looks over the whole; each thread keeps to its own work. The person sends a note to a session to have it work on something. All of them show the same sticky notes; the ones from the other sessions are read with the `note` tool, "list".' + (l.length || changes.length ? '\n\n' : '') : '') +
       (l.length ? 'STICKY NOTES pinned to this session (the person sees them on the session page; keep them true with the `note` tool, remove one when it is done):\n' +
-        l.map(n => `- ${n.id} (${n.at.slice(0, 16).replace('T', ' ')}, by ${n.by}${n.sent ? ', SENT to this session to work on, ' + (n.sent.state === 'question' ? 'waiting for the person to answer you' : n.sent.state === 'waiting' ? `waiting until ${n.sent.until}: it wakes you then` : n.sent.state) : n.see ? (n.points?.every(p => p.answer) ? ', DECIDED by you, and the person AGREED: settled' : ', DECIDED by you without the person, NOT CONFIRMED yet: do not take it for a fact') : ''}): ${n.text}`).join('\n') : '') +
+        l.map(n => `- ${n.id} (${n.at.slice(0, 16).replace('T', ' ')}, by ${n.by}${n.sent ? ', SENT to this session to work on, ' + (n.sent.state === 'question' ? 'waiting for the person to answer you' : n.sent.state === 'waiting' ? `waiting until ${n.sent.until}: it wakes you then` : n.sent.cancel ? 'cancelled by the person' : n.sent.state) : n.see ? (n.points?.every(p => p.answer) ? ', DECIDED by you, and the person AGREED: settled' : ', DECIDED by you without the person, NOT CONFIRMED yet: do not take it for a fact') : ''}): ${n.text}`).join('\n') : '') +
       (changes.length ? (l.length ? '\n\n' : '') +
         'Recent changes to the notes, made by the person, and news from the forks. Information only: do not acknowledge them, mention them or work on them unless the person ' +
         'asks in the conversation. Just keep them in mind (a closed note may mean that thing is off).\n' +

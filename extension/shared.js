@@ -25,7 +25,7 @@ var ccn = (() => {
       if (t.state === 'working') return say('work', T('Working') + (t.since ? past(t.since) : '') + (t.queued ? T(', {0} next', t.queued) : ''), t.on);
       if (t.state === 'stopped') return say('stopped', T('Out of usage') + (t.until ? T(', back {0}', at(t.until)) : ''));
       if (t.see) return say('see', T('Went on without you'), T('{0} to check', t.see));
-      if (t.done && s.id !== api.reading) return say('done', T(t.done.not ? 'Not done' : 'Done') + past(t.done.at), t.done.text);
+      if (t.done && s.id !== api.reading) return say('done', T(t.done.cancelled ? 'Cancelled' : t.done.not ? 'Not done' : 'Done') + past(t.done.at), t.done.text);
       return null;
     },
     reading: null, // the session the person is looking at now

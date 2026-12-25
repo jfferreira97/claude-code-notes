@@ -42,10 +42,15 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 | violet | went on, check when you can | it took something for granted and works on: keep it, or say how it is |
 | green | done ✓ | finished, with a line on what was done. *Checked:* says how the session made sure of it, or that it could not |
 | red | not done | it failed, or will not be done, and says why |
+| grey | cancelled | you called it off, and it says what is given up by that |
 | blue | working on it | a session is on it now |
 | teal | sent, in the queue | the session has it, and starts when it finishes what it is doing |
-| teal | waits until 26/12, 21:40, then goes on by itself | it can only go on at that time, and says why. The session is woken then; *Reply* has it go on at once. If nobody took it up by then it turns amber: *late* |
+| teal | waits until 26/12, 21:40, then goes on by itself | it can only go on at that time. *What for:* says what you will know or can decide with the result. The session is woken then; *Reply* has it go on at once. If nobody took it up by then it turns amber: *late* |
 | pink | not assigned | written down for some day: nobody works on it until you send it |
+
+**Nothing is planned out of your sight.** What a session means to do or look at later, at one certain time, is a teal note: what will happen, what it is for, and the plan if you open it. The scheduling tools are refused for that (rounds that repeat, and a look at something within the hour, still go through them). When it is done the note says what happened, and under *Decided:* what follows from it.
+
+**Calling it off** is a word with the session, not a click that makes it vanish. Close a teal note, or press *Cancel…*, and say why if you want: from then on it does not happen. The session answers what you give up by it, and the note turns grey. When it costs more than you may have seen, it asks you first, with buttons to cancel it anyway or keep it; a note that waited for this one is not started, and says so.
 
 A note shows the last answer; the ones before it are behind *Show 3 earlier*. A session cannot write more than 450 characters in a note.
 
@@ -129,7 +134,7 @@ Notes are kept per claude.ai session id (`session_…`), as plain JSON in `data/
 node test/e2e.cjs        # needs playwright and a Chrome that loads unpacked extensions (Chrome for Testing; CHROME=<path>)
 ```
 
-`test/words.cjs` fails when a word on the page, a row of the table of colours above or a state the mod knows is not in step with `extension/words.js`, the one list of them.
+`test/words.cjs` fails when a word on the page, a row of the table of colours above or a state the mod knows is not in step with `extension/words.js`, the one list of them. `test/later.cjs` runs the mod with a stand-in for the engine (it needs `typescript`): what a session may plan, and what it is told when the time comes or when you call it off.
 
 The real extension, on a stand-in page with claude.ai's own structure, against the real server on a spare port. `test/same.cjs` opens the extension and the phone page side by side and fails when a note, a line, a button or what an action does is not the same in both.
 
