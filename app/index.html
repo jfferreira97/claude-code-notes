@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Notes</title>
+<!-- as wide as the session list is on a computer: the phone fits it to its screen, so everything keeps its proportions -->
+<meta name="viewport" content="width=372,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Notes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#1f1f1f" media="(prefers-color-scheme:dark)"><meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme:light)">
+<link rel="manifest" href="/app/manifest.webmanifest"><link rel="apple-touch-icon" href="/app/icon.png"><link rel="icon" href="/app/icon.png">
+<link rel="stylesheet" href="/app/app.css"></head><body>
+<!-- the same nesting and names as claude.ai's own session list: the extension's files find their places in it as they do there -->
+<div class="cds-root"><div class="dframe-sidebar" role="complementary" aria-label="Sessions"><div class="side-body">
+<div class="dframe-nav-scroll"><div class="group/section" id="list"></div></div>
+<div class="df-bottom-tray"></div></div></div></div>
+<div id="unopened" hidden><span>Nothing opened?</span><button type="button">Open on claude.ai</button></div>
+<script src="/app/chrome.js"></script>
+<script src="/app/extension/shared.js"></script><script src="/app/extension/page.js"></script>
+<script src="/app/app.js"></script>
+<script src="/app/extension/content.js"></script><script src="/app/extension/sidebar.js"></script>
+</body></html>

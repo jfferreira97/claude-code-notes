@@ -25,7 +25,9 @@
 // GET    /config                                   -> { forks, max }   forks need NOTES_FORK_CMD, see README
 // GET    /s/:sid/events?after=N                    -> { events: [{ n, at, kind, note, before }], last }
 //
-// POST   /s/:sid/status  { state, since, from, said, needs, until, quiet, read, background, spoke, blocked }   what its mod says of the session
+// POST   /s/:sid/status  { state, since, from, said, needs, until, quiet, read, background, spoke, blocked, name, words }   what its mod says of the session
+// GET    /s/:sid/notes?asked=1                     -> also what sessions asked in the conversation and still wait for, each as a question with the id
+//                                                     ask-<session>: answered (point) it becomes a real note, closed it is not asked any more
 // POST   /s/:sid/seen                              -> { ok }   the person looked at the session
 // GET    /groups                                   -> [{ id, master, sessions: [{ id, name, online }] }]
 // PUT    /groups/:id              { master, sessions: [{ id, name }] }   (id "new" makes one) -> group
@@ -34,6 +36,8 @@
 //                                                     claude.ai's page, and since when it is not, with the shape of the page there
 // POST   /page                    { version, ok, bad } -> { ok }   the extension's own check (extension/page.js)
 // PATCH  /sessions/:sid           { name }         -> { ok }   a session was renamed on claude.ai
+// GET    /sessions                                 -> [{ id, name, online, status }]   the sessions that are in no group
+// GET    /                                         -> the notes and the groups as a page for a phone (app/)
 import { createServer } from 'node:http';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, existsSync, renameSync, statSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -122,7 +126,7 @@ const asksNoMore = (n) => { if (n?.sent?.state === 'question') { read.settled[n.
 function owes(sid, s, spoke) {
   const was = read.owed[sid], asked = every().some((n) => n.sent?.to === sid && n.sent.state === 'question' && Date.parse(n.sent.thread.findLast((t) => t.by === 'claude')?.at || n.sent.at) >= (s.from || 0));
   let owed = was && spoke > was.at ? undefined : was;
-  if (s.state === 'idle' && s.needs && s.since && !asked && s.since > spoke && s.since > (read.settled[sid] || 0) && owed?.at !== s.since) owed = { at: s.since, text: s.needs };
+  if (s.state === 'idle' && s.needs && s.since && !asked && s.since > spoke && s.since > (read.settled[sid] || 0) && owed?.at !== s.since) owed = { at: s.since, text: s.needs, words: s.words };
   if (owed !== was) { if (owed) read.owed[sid] = owed; else delete read.owed[sid]; writeJson(READ, read); }
 }
 const oneLine = (x) => clean(x).replace(/\s+/g, ' ').slice(0, 200) || undefined;
@@ -138,17 +142,32 @@ function statusOf(sid) {
   const out = { state, since, needs, until, background: background || undefined, queued: queued || undefined, ask: ask ? oneLine(word(ask)?.text || ask.text) : blocked, on: state === 'working' ? job(of('working')) || said : undefined };
   out.see = load(sid).filter((n) => n.see && !n.sent).flatMap((n) => n.points || [{}]).filter((p) => !p.answer).length || undefined;
   // done and not looked at yet: the note it was for says best what it was, else claude.ai's own words
-  const ended = read.ended[sid], end = Math.max(ended?.at || 0, ...mine.map(at));
+  const ended = read.ended[sid]; out.last = Math.max(ended?.at || 0, (state !== 'working' && since) || 0) || undefined; // when it last answered
+  const end = Math.max(ended?.at || 0, ...mine.map(at));
   if (state === 'idle' && end > (read.seen[sid] || read.from)) {
     const note = mine.filter((n) => at(n) && (ended?.from && end === ended.at ? at(n) >= ended.from : end - at(n) < 120_000)).sort((a, b) => at(b) - at(a))[0];
     out.done = { at: end, text: note ? job(note) : ended?.said, not: note?.sent.state === 'notdone' || undefined };
   }
   return out;
 }
+// What a session asked in its conversation, for a page that does not show the conversation: as a question in a note, the short words
+// first and all that it said under them. Answered, it is one: that is what its mod knows how to hand over.
+const ASK = 'ask-', near = (sid) => groups.find((g) => g.sessions.some((s) => s.id === sid))?.sessions.map((s) => s.id) || [sid];
+const askedOf = (sid) => { const o = read.owed[sid], at = o && new Date(o.at).toISOString(), t = o && statusOf(sid); return o && t.state !== 'working' && !t.ask ? { id: ASK + sid, text: o.words && o.words !== o.text ? o.text + '\n\n' + o.words : o.text, at, by: 'claude', ask: true, points: [{}], sent: { to: sid, by: 'claude', state: 'question', at, thread: [], before: 0 } } : undefined; };
+async function askedRoute(req, res, sid, of, action) {
+  const asked = near(sid).includes(of) && askedOf(of); if (!asked) return send(res, 404, { error: 'it is not asked any more' });
+  const over = () => { delete read.owed[of]; read.settled[of] = read.seen[of] = Date.now(); writeJson(READ, read); };
+  if (req.method === 'DELETE') { over(); return send(res, 200, { ok: true }); }
+  if (req.method !== 'POST' || !['point', 'answer'].includes(action)) return send(res, 400, { error: 'it can only be answered or closed' });
+  const text = clean((await body(req)).text), at = now(); if (!text) return send(res, 400, { error: 'text' });
+  const note = { ...asked, id: newId(), text: read.owed[of].text, at, points: [{ answer: { text, at } }], sent: { to: of, by: 'claude', state: 'sent', at, thread: [{ by: 'person', points: true, text, at }] } };
+  save(of, [...load(of), note]); over();
+  send(res, 200, note);
+}
 async function statusRoute(req, res, sid) {
   if (req.method !== 'POST') return send(res, 405, { error: 'method' });
   const b = await body(req), num = (n) => (Number.isFinite(n) ? n : undefined);
-  const s = { state: ['working', 'stopped', 'compacting'].includes(b.state) ? b.state : 'idle', since: num(b.since), said: oneLine(b.said), needs: oneLine(b.needs), until: num(b.until), background: num(b.background), from: num(b.from), blocked: oneLine(b.blocked) };
+  const s = { state: ['working', 'stopped', 'compacting'].includes(b.state) ? b.state : 'idle', since: num(b.since), said: oneLine(b.said), needs: oneLine(b.needs), until: num(b.until), background: num(b.background), from: num(b.from), blocked: oneLine(b.blocked), name: oneLine(b.name), words: clean(b.words) || undefined };
   if (num(b.spoke) !== undefined) { owes(sid, s, b.spoke); delete s.needs; } // a mod from before this says only what it needs now
   status.set(sid, s);
   const was = read.ended[sid];
@@ -282,11 +301,26 @@ async function closeFork(sid) {
 // one that was opening when the server stopped is not known here any more
 for (const s of groups.flatMap((g) => g.sessions).filter((x) => x.opening)) { eachSentTo(s.id, stopNote('The notes server stopped while the fork was opening.')); dropMember(s.id); }
 
+// ---- the page for a phone: its own few files, and the extension's, which run in it as they are
+const HERE = join(import.meta.dirname, '..'), TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', png: 'image/png', webmanifest: 'application/manifest+json' };
+const APP = new Map([['/', 'app/index.html'], ...['app.js', 'app.css', 'chrome.js', 'icon.png', 'manifest.webmanifest'].map((f) => ['/app/' + f, 'app/' + f]), ...['shared.js', 'page.js', 'content.js', 'sidebar.js'].map((f) => ['/app/extension/' + f, 'extension/' + f])]);
+function appFile(res, path) {
+  const f = APP.get(/^\/code\/session_\w+$/.test(path) ? '/' : path); if (!f) return false;
+  let data; try { data = readFileSync(join(HERE, f)); } catch { return false; }
+  res.writeHead(200, { 'content-type': TYPES[f.split('.').pop()], 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" });
+  res.end(data); return true;
+}
+// the sessions in no group, by the name their mod gives, else by the first words of their sheet
+const nameOf = (sid) => status.get(sid)?.name || sheet(sid).text.match(/^([^\n:]{2,60}):/)?.[1] || 'Session ' + sid.slice(-6);
+const alone = () => [...new Set([...seen.keys(), ...store.keys()])].filter((sid) => sid.startsWith('session_') && !inGroups(sid) && (online(sid) || load(sid).length))
+  .map((id) => ({ id, name: nameOf(id), online: online(id), status: statusOf(id) }));
+
 // A sent note makes a session work, so no web page may reach this server: a browser puts the page's origin on such a request
-// (only the extension's own passes), and a page that points its own domain at this address is known by the Host it asks for.
+// (only the extension's own passes, and that of the page this server gives itself), and a page that points its own domain at this
+// address is known by the Host it asks for.
 const allowed = (req) => {
   const origin = req.headers.origin;
-  if (origin && !origin.startsWith('chrome-extension://')) return false;
+  if (origin && !origin.startsWith('chrome-extension://') && !['http://', 'https://'].some((p) => origin === p + req.headers.host)) return false;
   const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
   return /^(localhost|[\d.]+|\[[\da-f:]+\]|[\w-]+|[\w.-]+\.ts\.net)$/.test(host) || HOSTS.includes(host);
 };
@@ -381,14 +415,16 @@ async function noteAction(req, res, owner, i, action) {
 
 createServer(async (req, res) => {
   if (!allowed(req)) return send(res, 403, { error: 'origin' });
-  if (TOKEN && req.headers['x-notes-token'] !== TOKEN) return send(res, 401, { error: 'token' });
   const url = new URL(req.url, 'http://x');
+  if (req.method === 'GET' && appFile(res, url.pathname)) return; // nothing of the person's is in these files
+  if (TOKEN && req.headers['x-notes-token'] !== TOKEN) return send(res, 401, { error: 'token' });
   const [, s, sid, what, id, action] = url.pathname.split('/');
   if (!process.env.NOTES_QUIET && req.method !== 'GET') console.log(now(), req.method, url.pathname);
   if (url.pathname === '/health') return send(res, 200, { ok: true });
   if (s === 'groups') return groupRoutes(req, res, sid);
   if (s === 'page') return pageRoute(req, res);
   if (s === 'config') return send(res, 200, { forks: !!FORK_CMD, max: FORKS_MAX });
+  if (s === 'sessions' && req.method === 'GET' && !sid) return send(res, 200, alone());
   if (s === 'sessions' && req.method === 'PATCH') {
     const name = clean((await body(req)).name).slice(0, 200);
     const mine = groups.flatMap((g) => g.sessions).filter((x) => x.id === sid);
@@ -410,7 +446,7 @@ createServer(async (req, res) => {
   if (what === 'sheet') return sheetRoute(req, res, sid);
   if (what === 'forks') return forkRoute(req, res, sid);
   if (what !== 'notes') return send(res, 404, { error: 'not found' });
-  if (req.method === 'GET' && !id) { settle(sid); return send(res, 200, visible(sid).map(inLine)); }
+  if (req.method === 'GET' && !id) { settle(sid); const asked = url.searchParams.has('asked') ? near(sid).map((x) => ({ x, n: askedOf(x) })).filter((a) => a.n).map(({ x, n }) => (x === sid ? n : { ...n, from: x })) : []; return send(res, 200, [...visible(sid).map(inLine), ...asked]); }
   if (req.method === 'POST' && !id) {
     const b = await body(req), text = clean(b.text);
     if (!text) return send(res, 400, { error: 'text' });
@@ -431,6 +467,7 @@ createServer(async (req, res) => {
     for (const [o, list] of [...store]) if (list.some((n) => at.has(n.id))) save(o, list.map((n) => (at.has(n.id) ? { ...n, pos: at.get(n.id) } : n)));
     return send(res, 200, { ok: true });
   }
+  if (id?.startsWith(ASK)) return askedRoute(req, res, sid, id.slice(ASK.length), action);
   const owner = ownerOf(sid, id), notes = owner ? load(owner) : [], i = notes.findIndex((n) => n.id === id);
   if (i < 0) return send(res, 404, { error: 'no such note' });
   if (req.method === 'POST') return noteAction(req, res, owner, i, action);

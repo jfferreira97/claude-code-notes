@@ -348,7 +348,7 @@
     const side = sidebar(); if (!side) return; paint(side);
     pop.innerHTML = `<div class="menu" role="menu">${ccn.groups.map((g) => `<div class="h">${ccn.esc(ccn.nameOf(g.master))}</div>
       <button role="menuitem" data-edit="${ccn.esc(g.id)}">Edit group</button>${g.sessions.some((s) => s.fork) ? '' : `<button role="menuitem" data-drop="${ccn.esc(g.id)}">Ungroup</button>`}`).join('<hr>')}<hr><button role="menuitem" data-new="1">New group</button></div>`;
-    const r = at.getBoundingClientRect(), m = pop.firstChild; m.style.left = Math.max(8, r.left) + 'px'; m.style.top = r.bottom + 4 + 'px';
+    const r = at.getBoundingClientRect(), m = pop.firstChild; m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = r.bottom + 4 + 'px';
     m.onclick = async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       close();
@@ -357,7 +357,7 @@
     };
     m.querySelector('button').focus();
   }
-  addEventListener('pointerdown', (e) => { if (pop.firstChild && !e.composedPath().includes(host)) close(); }, true);
+  addEventListener('pointerdown', (e) => { if (pop.firstChild && !e.composedPath().includes(host) && !e.target.closest?.('.ccn-group')) close(); }, true); // its own button closes it by itself
   addEventListener('resize', () => { close(); if (picking) bar(); });
 
   // ---- what the symbol at the end of a row means. On hover the page puts its "…" button over the symbol, so ours says it.

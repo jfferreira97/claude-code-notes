@@ -1,0 +1,44 @@
+/* claude.ai's own measures and colours, so that the extension's parts look here as they do on a computer */
+.cds-root{--cds-text-primary:#ffffffed;--cds-text-secondary:#ffffff91;--cds-text-placeholder:#ffffff74;--cds-border-line:color-mix(in srgb,#fff 12%,transparent);--cds-bg-neutral-hover:#ffffff13;--cds-bg-neutral:#ffffff0d;--cds-surface-3:#262626;--cds-fill-primary:#efefef;--cds-page-bg:#191919;--cds-text-accent:#6aabf1;--cds-text-success:#5fc46c;--cds-text-warning:#e49c06;--cds-text-danger:#f17778;--cds-shadow-lg:0 4px 8px #0b0b0b24,0 12px 28px -2px #00000066;--cds-font-sans:-apple-system,system-ui,sans-serif;--cds-font-mono:ui-monospace,Menlo,monospace}
+:root{--bg:#1f1f1f;--fg:#ececec;--hover:#ffffff0f;--on:#ffffff24;--line:#ffffff17;--soft:#ffffff91;color-scheme:dark}
+@media (prefers-color-scheme:light){
+  .cds-root{--cds-text-primary:#0b0b0bee;--cds-text-secondary:#0b0b0b99;--cds-text-placeholder:#0b0b0b77;--cds-border-line:color-mix(in srgb,#0b0b0b 13%,transparent);--cds-bg-neutral-hover:#0b0b0b0f;--cds-bg-neutral:#0b0b0b08;--cds-surface-3:#fff;--cds-fill-primary:#1a1a1a;--cds-page-bg:#fff;--cds-text-accent:#1f6fd0;--cds-text-success:#1f7a2e;--cds-text-warning:#a86a00;--cds-text-danger:#b3261e}
+  :root{--bg:#f7f7f5;--fg:#1b1b1b;--hover:#0000000a;--on:#00000014;--line:#0000001a;--soft:#00000099;color-scheme:light}
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{position:fixed;inset:0 0 auto;height:var(--h,100dvh);margin:0;overflow:hidden;overscroll-behavior:none;background:var(--bg)}
+body{font:13.5px/20px -apple-system,system-ui,sans-serif;color:var(--fg);-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
+.cds-root{height:var(--h,100dvh);display:flex;justify-content:center}
+.dframe-sidebar{position:relative;width:100%;max-width:560px;height:100%;background:var(--bg)}
+.side-body{display:flex;flex-direction:column;height:100%;padding:calc(8px + env(safe-area-inset-top)) 8px 0}
+/* the list takes what it needs, the notes the rest, and never less than half */
+.dframe-nav-scroll{position:relative;flex:0 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;padding-bottom:8px}
+#claude-code-notes{flex:1 1 0;min-height:52%}#claude-code-notes[data-shut]{flex:none;min-height:0;margin-top:auto}
+.df-bottom-tray{flex:none;height:max(8px,env(safe-area-inset-bottom))}
+/* the page ends above the phone's own bar there already */
+.short .df-bottom-tray{height:8px}
+/* with the keyboard up there is room for one thing only: what is being written */
+.keys .dframe-nav-scroll{display:none}.keys #claude-code-notes{min-height:100%}
+.group\/section{position:relative;display:flex;flex-direction:column}
+.sb-head{display:flex;align-items:center;min-height:32px;padding:0 6px 0 10px;font-size:12px}.sb-head h2{flex:1;margin:0;font:inherit;color:var(--soft)}
+.cds-btn{all:unset;box-sizing:border-box;display:inline-grid;place-items:center;width:28px;height:28px;border-radius:6px;opacity:.75;cursor:pointer}.cds-btn:active{background:var(--hover);opacity:1}.cds-btn>span{display:grid}
+.df-drag-shiftable{position:relative;height:34px;flex:none}ul.r{list-style:none;margin:0;padding:0}.sb-row{position:relative}
+.sb-row-main{display:flex;align-items:center;height:32px;padding:0 84px 0 10px;border-radius:8px;color:inherit;text-decoration:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.sb-row-main:active{background:var(--hover)}.sb-row-main[aria-current]{background:var(--on)}
+.dframe-fade-label{min-width:0;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ago{position:absolute;right:40px;top:0;font-size:11px;line-height:32px;color:var(--soft);pointer-events:none}
+.open{position:absolute;right:5px;top:50%;transform:translateY(-50%);color:var(--soft)}.open::after{content:"";position:absolute;inset:-4px -5px -4px -8px}
+a[data-ccn-line]::after{right:42px !important}
+.ccn-fold::after{content:"";position:absolute;inset:-7px -6px}
+.again{display:block;width:16px;height:16px}.again:empty::before{content:"";display:block;width:16px;height:16px;background:currentColor;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat;--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 8a5 5 0 1 1-1.6-3.7M13 2.5v2.8h-2.8'/%3E%3C/svg%3E")}
+.plus{display:block;width:16px;height:16px;background:linear-gradient(currentColor,currentColor) center/11px 1.3px no-repeat,linear-gradient(currentColor,currentColor) center/1.3px 11px no-repeat}
+.ago.run{width:7px;height:7px;right:44px;top:13px;border-radius:50%;background:var(--fg);animation:run 1.6s ease-in-out infinite}@keyframes run{50%{opacity:.3}}@media (prefers-reduced-motion:reduce){.ago.run{animation:none}}
+/* a session in no group: the line the others get from sidebar.js */
+.sb-row-main[data-line]{position:relative;height:48px;padding-bottom:16px}.df-drag-shiftable:has([data-line]){height:50px}
+[data-line]::after{content:attr(data-line);position:absolute;left:10px;right:42px;bottom:5px;font-size:11px;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.55;pointer-events:none}
+[data-mood=done]::after{opacity:.95}[data-mood=done] .dframe-fade-label{font-weight:600}[data-mood=see]::after{opacity:1;color:color-mix(in srgb,#9b7bf0 70%,currentColor)}[data-mood=needs]::after{opacity:1;color:color-mix(in srgb,#d99a2b 78%,currentColor)}
+/* a finger does not hover */
+[data-ccn-pick=on]::after{opacity:.65 !important}[data-ccn-pick] [data-line]::after{left:26px}
+.none{padding:6px 10px;color:var(--soft)}
+#unopened{position:fixed;z-index:9;left:12px;right:12px;top:calc(8px + env(safe-area-inset-top));display:flex;align-items:center;gap:8px;padding:8px 8px 8px 14px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--fg) 8%,var(--bg));box-shadow:0 8px 28px rgba(0,0,0,.28)}
+#unopened[hidden]{display:none}#unopened span{flex:1;color:var(--soft)}#unopened button{all:unset;padding:4px 10px;border-radius:8px;font-weight:500;background:var(--on)}

@@ -230,12 +230,13 @@ async function tidy($: EngineInterface, tokens: number) {
 // The words are claude.ai's own summary of the session (get_session), so this costs nothing of the plan.
 // A turn that the usage limit cut is taken up again when the limit is over, so that nobody has to come back to say "go on".
 const cut = atom({ plugin: 'session-notes', key: 'cut' } as const, null as Cut | null)
-type Seen = { blocked?: string; state?: 'working' | 'idle' | 'stopped'; since?: number; said?: string; needs?: string; until?: number }
+type Seen = { blocked?: string; state?: 'working' | 'idle' | 'stopped'; since?: number; said?: string; needs?: string; words?: string; until?: number }
 type Summary = { session_status?: string; task_summary?: string; post_turn_summary?: { needs_action?: string; recent_action?: string; status_detail?: string; status_category?: string }; rate_limit_info?: { status?: string; resetsAt?: number } }
 let seen: Seen = {}
 let quietTurn = false // the one that is running, or the last one, is only about the sheet
 let quiet = false // the last turn was only the sheet and the compaction: nothing for the person to read
 let opened = false // claude.ai has it as opened since that turn ended
+let title: string | undefined // its name on claude.ai: the notes server knows the others' from their group
 let turnAt = 0 // when the turn that is running, or the last one, began or ended
 let from = 0 // when the last turn that is over had begun
 let spoke = 0 // when the person last wrote in the conversation: only that answers what was asked there
@@ -266,6 +267,7 @@ async function lookAround($: EngineInterface) {
   }
   const rows = (await remote<{ data?: Row[] }>($, 'list_sessions', { limit: 20, mine: true }))?.data ?? []
   const me = await sessionId($), own = rows.find(s => s.id === me)
+  title = own?.title ?? title
   opened = !!own && !own.unread && !busy && Date.now() - turnAt > 15_000
   for (const s of rows) {
     if (s.session_status !== 'SESSION_STATUS_PENDING' || looked.has(s.id)) continue
@@ -285,10 +287,15 @@ async function tell($: EngineInterface) {
     // in the middle of a turn, it can stand still until the person picks an answer or allows something
     const halt = busy && s.session_status === 'SESSION_STATUS_REQUIRES_ACTION'
     seen = busy ? { said: s.task_summary, blocked: halt ? (/AskUserQuestion/.test(p?.needs_action ?? '') && s.task_summary) || (p?.status_detail || p?.needs_action || 'your permission').replace(/^Waiting on permission: /, 'allow ') : undefined } : { said: p?.status_detail || p?.recent_action, needs: p?.needs_action }
+    // what it said when it asked, whole: the summary has only a line of it
+    if (!busy && seen.needs) {
+      const rows = await $.session.messages({ last: 1 }).catch(() => undefined), last = Array.isArray(rows) ? rows[0] : undefined
+      if (last?.role === 'assistant' && last.text) seen.words = last.text.length > 3900 ? '… ' + last.text.slice(-3900) : last.text
+    }
   }
   const back = (await api($, '/status', 'POST', {
     ...(c && !busy ? { said: undefined } : seen), state: squeezing || tidying ? 'compacting' : busy ? 'working' : c ? 'stopped' : 'idle', since: turnAt || undefined, until: c && !busy ? c.until : undefined,
-    quiet, read: opened, background: working, spoke, from: busy ? undefined : from || undefined,
+    quiet, read: opened, background: working, spoke, from: busy ? undefined : from || undefined, name: title,
   })) as { compact?: boolean; archive?: string[]; forks?: string[] }
   if (back.compact) asked = true
   gone = back.forks ?? []

@@ -10,6 +10,7 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 - **Sheets.** Each session keeps one page about its work: what is wanted, what was decided, what is open. A new or compacted conversation starts from it, so a long one can be let go. It is Claude's memory, kept out of your way.
 - **Status.** Under a session's name in the list, only when there is something to know: it asks you something, it finished and you have not looked yet, or what it is working on. Nothing there means nothing for you.
 - **Forks.** A second conversation beside a session, for one job: from claude.ai's own menu, or by sending a note to a new one. It sits under the session it came from.
+- **On your phone.** The same list and the same notes as a web app, with a button on each session that opens it in the Claude app.
 
 ![a group in the sidebar, and a note one of its sessions finished](docs/screenshot.png)
 
@@ -75,6 +76,18 @@ Each time costs one request that reads the conversation, from the cache as a rul
 A note you only pin starts nothing: Claude sees it in its context the next time you talk.
 Notes written in, or sent to, another session stay out of a session's context; Claude can still list them.
 
+### On a phone
+
+Open the server's address in the phone's browser (`http://<machine>.<tailnet>.ts.net:8260`) and add it to the home screen. There is nothing else to install or to host.
+
+<img src="docs/phone.png" width="300" alt="the groups and the notes on a phone">
+
+It is the extension itself, running on a page of its own, so it looks and works the same and changes with it. Touch a session to see its notes; the button at the end of its row opens the conversation in the Claude app, and + starts a new one. Slide a note to send or close it, hold it and move it to give it another place, touch it twice to edit it. The end of a row says when the session last answered, or shows a dot while it works.
+
+Sessions in no group are listed too. What a session asked in its conversation, which is not on this page, is there as a question in the notes, and your answer goes back to it. A permission, or a choice in the middle of its work, can only be given in Claude.
+
+Over plain http a phone gives a page no microphone: use the one on its keyboard.
+
 ### Setting up forks
 
 How a session is started depends on your machine, so the server runs a command of yours: `NOTES_FORK_CMD`. Without it there are no forks. It gets these variables:
@@ -109,6 +122,6 @@ Notes are kept per claude.ai session id (`session_…`), as plain JSON in `data/
 node test/e2e.cjs        # needs playwright and a Chrome that loads unpacked extensions (Chrome for Testing; CHROME=<path>)
 ```
 
-The real extension, on a stand-in page with claude.ai's own structure, against the real server on a spare port.
+The real extension, on a stand-in page with claude.ai's own structure, against the real server on a spare port. `test/same.cjs` opens the extension and the phone page side by side and fails when a note, a line, a button or what an action does is not the same in both.
 
 MIT
