@@ -7,7 +7,7 @@
   const POLL_MS = 4000;
   let sid = null, notes = [], open = true, err = '', editing = null, timer = null, loaded = false;
 
-  const { call, esc, page } = ccn;
+  const { call, esc, page } = ccn, { T, kinds } = ccnWords; // words.js: the kinds of notes, their colours, and every word shown
 
   // ---- the look: the page's own design tokens (copied from it, so light, dark and a changed theme follow), with plain fallbacks
   const TOKENS = { fg: ['text-primary', 'CanvasText'], fg2: ['text-secondary', 'color-mix(in srgb,CanvasText 60%,transparent)'], ph: ['text-placeholder', 'color-mix(in srgb,CanvasText 45%,transparent)'],
@@ -26,7 +26,7 @@
     .card,.pill,.menu{font:400 13px/18px var(--sans);font-variation-settings:var(--axes);color:var(--fg);-webkit-font-smoothing:antialiased}
     button{all:unset;box-sizing:border-box;cursor:pointer}button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
     /* the page's own greys, a step up from what is behind; the yellow is only the spine of each note, which turns the colour of its state once a session has it */
-    .card{--y:#f5cf4e;display:flex;flex-direction:column;position:relative}
+    .card{display:flex;flex-direction:column;position:relative}
     .card.float{position:fixed;z-index:2147483000;width:300px;min-width:220px;min-height:90px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;transition:opacity .12s}.card.float.over{opacity:.55}
     .card .off{display:flex;align-items:flex-start;gap:6px;margin:0 6px 6px;padding:6px 4px 6px 10px;border-radius:8px;background:color-mix(in srgb,var(--warn) 12%,transparent);color:var(--fg2);font-size:12px;line-height:17px}.card .off span{flex:1}
     .pill.over{opacity:.55}.dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--warn)}.fold .dot{margin-left:3px}
@@ -41,7 +41,7 @@
     ul{position:relative;list-style:none;margin:0;padding:0 6px;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent;scrollbar-gutter:stable}
     .card:hover ul,ul:focus-within{scrollbar-color:var(--line) transparent}
     .float ul{max-height:46vh}.float.sized ul{max-height:none}.float.sized .empty{flex:1}.dock ul{padding:0 0 0 6px}
-    li{--c:var(--y);position:relative;padding:7px 9px 7px 15px;border-radius:8px;background:color-mix(in srgb,var(--fg) 5%,transparent);border:1px solid var(--line);transition:background .12s}li:hover,li:focus-within{background:color-mix(in srgb,var(--fg) 8%,transparent)}li + li{margin-top:6px}
+    li{position:relative;padding:7px 9px 7px 15px;border-radius:8px;background:color-mix(in srgb,var(--fg) 5%,transparent);border:1px solid var(--line);transition:background .12s}li:hover,li:focus-within{background:color-mix(in srgb,var(--fg) 8%,transparent)}li + li{margin-top:6px}
     ul li.slid{background:color-mix(in srgb,var(--fg) 9%,var(--surface));box-shadow:0 6px 18px rgba(0,0,0,.28);z-index:1}
     .under{--p:0;position:absolute;display:flex;align-items:center;padding:0 14px;border-radius:8px;overflow:hidden;font-size:12.5px;font-weight:500;font-variation-settings:var(--strong)}.under.send{--k:var(--accent)}.under.shut{--k:var(--bad);justify-content:flex-end}
     .under::before{content:'';position:absolute;inset:0;background:var(--k);opacity:calc(.06 + .2*var(--p));transition:opacity .16s}.under.armed::before{opacity:.42}
@@ -61,8 +61,8 @@
     .ask{position:absolute;top:4px;right:4px;display:flex;gap:2px;align-items:center;font-size:12px;background:var(--surface);border-radius:8px;padding-left:8px}
     .ask button,.undo button{padding:3px 8px;border-radius:6px;font-weight:500;font-variation-settings:var(--strong)}.ask button:hover,.undo button:hover{background:var(--hover)}.ask .yes{color:var(--bad)}
     .sent{margin-top:6px;font-size:12.5px;line-height:17px}
-    li.to-sent,li.to-received{--c:var(--fg2)}li.to-working{--c:var(--accent)}li.to-done{--c:var(--good)}li.to-question{--c:var(--warn)}li.to-notdone{--c:var(--bad)}
-    .card{--see:color-mix(in srgb,#8a5cf6 74%,var(--fg))}li.see{--c:var(--see)}li.see.sure{--c:var(--good)}
+    ${ccnWords.css}
+    
     .lead{color:var(--fg);font-weight:500;font-variation-settings:var(--strong)}.rest{display:block;margin-top:2px;color:var(--fg2)}.st.s2{display:block;margin-top:6px;font-size:12px;line-height:17px;font-weight:500;font-variation-settings:var(--strong);color:var(--c)}
     .pts{display:grid;gap:12px;margin-top:8px;font-size:12.5px;line-height:17px;cursor:default}.pts.many .pt{padding-left:16px;position:relative}.pt .no{position:absolute;left:0;top:0;color:var(--c);font-weight:500;font-variation-settings:var(--strong)}.pt .q{overflow-wrap:anywhere;user-select:text}.pt .q.old .lead{color:var(--fg2);font-weight:400}
     /* the buttons and the person's own words share a line where there is room */
@@ -145,7 +145,7 @@
     if (changed) lastHtml = '';
     return { is, changed };
   }
-  const replies = new Map(), replying = new Set(), full = new Set(); // typed under a note; finished notes opened for a reply; long notes shown whole
+  const replies = new Map(), replying = new Set(), full = new Set(), older = new Set(); // typed under a note; notes opened for a reply; long notes shown whole; notes that show what was said before
   let pos = { right: 18, top: 70 }, busy = false, asking = null;
   // what is being typed in "Add a note…": kept across redraws (the card redraws every few seconds, which used to wipe it)
   let draft = '', draftH = 0, draftSel = null, typing = false, lastHtml = '';
@@ -153,10 +153,9 @@
   const UNDO_MS = 6000;
   const closing = new Map(); // id -> { note, timer }: closed on the page, not yet on the server
   // what waits for the person first, then what they have to read, then what is under way, then their own list
-  const TURN = { question: 0, done: 1, notdone: 1, working: 2, received: 3, sent: 3 };
   // once the person has moved one, the order is theirs: a note that came later stands after the one it would have followed
   const shown = () => {
-    const turn = (n) => TURN[n.sent?.state] ?? (n.see ? 1 : 4), own = notes.filter((n) => !closing.has(n.id) && !(sure(n) && n.points.every((p) => Date.now() - Date.parse(p.answer.at) > 600_000))).sort((a, b) => turn(a) - turn(b)), out = own.filter((n) => n.pos != null).sort((a, b) => a.pos - b.pos);
+    const turn = (n) => kinds[n.sent?.state || (n.see ? 'see' : 'kept')].place, own = notes.filter((n) => !closing.has(n.id) && !(sure(n) && n.points.every((p) => Date.now() - Date.parse(p.answer.at) > 600_000))).sort((a, b) => turn(a) - turn(b)), out = own.filter((n) => n.pos != null).sort((a, b) => a.pos - b.pos);
     if (out.length) own.forEach((n, i) => { if (n.pos == null) out.splice(out.indexOf(own[i - 1]) + 1, 0, n); });
     return out.length ? out : own;
   };
@@ -165,7 +164,7 @@
   chrome.storage.local.get(['pos', 'open', 'draftH', 'micLang', 'mode', 'dockH', 'railW'], (v) => { if (v.railW) railW = v.railW; if (['left', 'right', 'float'].includes(v.mode)) mode = v.mode; if (v.dockH) dockH = v.dockH; if (v.pos) pos = v.pos; if (v.open === false) open = false; if (v.draftH) draftH = v.draftH; if (v.micLang) micLang = v.micLang; draw(); });
   function mic() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { err = 'Dictation needs Chrome speech recognition'; lastHtml = ''; draw(); return; }
+    if (!SR) { err = T('Dictation needs Chrome speech recognition'); lastHtml = ''; draw(); return; }
     if (rec) { rec.stop(); return; }
     rec = new SR(); rec.lang = micLang; rec.continuous = true; rec.interimResults = true;
     recBase = draft.trim() ? draft.replace(/\s*$/, ' ') : '';
@@ -174,7 +173,7 @@
       draft = (recBase + said.trim()).slice(0, MAX);
       const ta = root.querySelector('.add textarea'); if (ta) { ta.value = draft; ta.dispatchEvent(new Event('fit')); }
     };
-    rec.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') err = 'Microphone blocked for claude.ai (site settings)'; };
+    rec.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') err = T('Microphone blocked for claude.ai (site settings)'); };
     rec.onend = () => { rec = null; lastHtml = ''; draw(); };
     try { rec.start(); } catch { rec = null; }
     err = ''; lastHtml = ''; draw();
@@ -187,7 +186,7 @@
     const path = e.composedPath(); if (t && !path.includes(t) && !path.includes(root.querySelector('.head'))) finishEdit(true);
   }, true);
 
-  const when = (iso) => { const d = new Date(iso); return d.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
+  const when = (iso) => { const d = new Date(iso); return d.toLocaleDateString(ccnWords.locale, { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString(ccnWords.locale, { hour: '2-digit', minute: '2-digit' }); };
   const place = (el) => {
     if (el.classList.contains('dock')) { el.style.maxHeight = `min(${dockH}px, 60vh)`; return; }
     if (el.classList.contains('card') && pos.w) { el.style.width = Math.min(pos.w, innerWidth - 10) + 'px'; el.style.height = pos.h + 'px'; el.classList.add('sized'); }
@@ -197,23 +196,29 @@
   addEventListener('resize', () => { const el = wrap.firstElementChild; if (el) place(el); });
 
   // ---- sending a note to a session of the group
+  const late = (n) => n.sent?.state === 'waiting' && Date.now() - Date.parse(n.sent.until) > 600_000; // its time came and nobody took it up
+  const soon = (iso) => (new Date(iso).toDateString() === new Date().toDateString() ? new Date(iso).toLocaleTimeString(ccnWords.locale, { hour: '2-digit', minute: '2-digit' }) : when(iso));
   const stateOf = (n) => {
     const s = ccn.groupOf(n.sent.to)?.sessions.find((x) => x.id === n.sent.to), q = n.sent.before;
-    if (s?.opening && n.sent.state === 'sent') return 'opening the fork…';
-    if (n.sent.held) return `waiting until #${n.sent.after} is done`;
-    if (q && s?.online) return `in the queue, ${q} before it`;
-    return { sent: s && !s.online ? 'waiting, the session is offline' : 'sent', received: 'in the queue', working: 'working on it', done: 'done ✓', question: 'stopped until you answer' + (n.points?.length > 1 ? `, ${n.points.filter((p) => !p.answer).length} to go` : ''), notdone: 'not done' }[n.sent.state] || n.sent.state;
+    if (s?.opening && n.sent.state === 'sent') return T('opening the fork…');
+    if (n.sent.state === 'waiting') return late(n) ? T('late since {0}', soon(n.sent.until)) + (s?.online ? '' : T(', the session is offline')) : T(kinds.waiting.says, soon(n.sent.until));
+    if (n.sent.held) return T('waiting until #{0} is done', n.sent.after);
+    if (q && s?.online) return T('in the queue, {0} before it', q);
+    if (n.sent.state === 'sent' && s && !s.online) return T('waiting, the session is offline');
+    return T(kinds[n.sent.state]?.says || n.sent.state) + (n.sent.state === 'question' && n.points?.length > 1 ? T(', {0} to go', n.points.filter((p) => !p.answer).length) : '');
   };
   // the last note of a fork, done: closing it closes the fork (the server does it)
   const endsFork = (n) => n.sent?.state === 'done' && ccn.forks && !!ccn.groupOf(n.sent.to)?.sessions.find((s) => s.id === n.sent.to)?.fork && notes.filter((x) => x.sent?.to === n.sent.to).length === 1;
   function sentHtml(n) {
     const s = n.sent, me = s.to === sid, ask = (s.state === 'question' && !n.points) || replying.has(n.id);
     const fork = ccn.groupOf(s.to)?.sessions.find((x) => x.id === s.to)?.fork; // a fork is called after its note: saying it again helps nobody
-    const name = esc(fork ? 'fork of ' + ccn.nameOf(fork.of) : ccn.groupOf(s.to) ? ccn.nameOf(s.to) : s.name || ccn.nameOf(s.to));
-    const where = !me || ccn.groupOf(sid) ? (me || !ccn.groupOf(s.to) ? '→ ' + name : `<button class="to-s" data-open="${s.to}" title="Open this conversation">→ ${name}</button>`) + ' · ' : ''; // the same words on the page of every session of the group
-    return `<div class="sent ${s.state}"><span class="st">${where}${s.held ? `<span class="ref" title="Shows the note it waits for">${esc(stateOf(n))}</span>` : esc(stateOf(n))}</span>${s.thread.map((t) => t.points && n.points ? pointsHtml(n) : `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? '' : 'you: '}${esc(t.text)}</div>${t.checked ? `<div class="say chk"><b>Checked:</b> ${esc(t.checked)}</div>` : ''}`).join('')}${ask
-      ? '<div class="field"><textarea class="reply" rows="1" maxlength="4000" placeholder="Answer, Enter sends"></textarea></div>'
-      : ['done', 'notdone'].includes(s.state) ? '<div><button class="more lnk">Reply</button></div>' : ''}</div>`;
+    const name = esc(fork ? T('fork of {0}', ccn.nameOf(fork.of)) : ccn.groupOf(s.to) ? ccn.nameOf(s.to) : s.name || ccn.nameOf(s.to));
+    const where = !me || ccn.groupOf(sid) ? (me || !ccn.groupOf(s.to) ? '→ ' + name : `<button class="to-s" data-open="${s.to}" title="${T('Open this conversation')}">→ ${name}</button>`) + ' · ' : ''; // the same words on the page of every session of the group
+    // the last answer counts, with what was said after it; the ones before it are folded away
+    const last = s.thread.findLastIndex((t) => t.by === 'claude'), before = Math.max(0, last), all = older.has(n.id), thread = all ? s.thread : s.thread.slice(before);
+    return `<div class="sent ${s.state}"><span class="st">${where}${s.held ? `<span class="ref" title="${T('Shows the note it waits for')}">${esc(stateOf(n))}</span>` : esc(stateOf(n))}</span>${before ? `<div><button class="old lnk">${all ? T('Hide earlier') : T('Show {0} earlier', before)}</button></div>` : ''}${thread.map((t) => t.points && n.points ? pointsHtml(n) : `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? esc(ccnWords.said(t.text)) : T('you: ') + esc(t.text)}</div>${t.checked ? `<div class="say chk"><b>${T('Checked:')}</b> ${esc(t.checked)}</div>` : ''}`).join('')}${ask
+      ? `<div class="field"><textarea class="reply" rows="1" maxlength="4000" placeholder="${T('Answer, Enter sends')}"></textarea></div>`
+      : ['done', 'notdone', 'waiting'].includes(s.state) ? `<div><button class="more lnk">${T('Reply')}</button></div>` : ''}</div>`;
   }
   // what waits for a word of the person: one thing or several, each with the buttons the session found fitting, and always room for
   // their own words. An answered one folds to a line, so what is left stands out.
@@ -223,12 +228,12 @@
   const buttonsOf = (n, p) => p.choices || (n.see ? ['Agree'] : []);
   function pointsHtml(n) {
     const open = n.see ? !n.sent : n.sent?.state === 'question', many = n.points.length > 1;
-    return `<div class="pts${many ? ' many' : ''}">${n.points.map((p, i) => { const bs = buttonsOf(n, p), a = p.answer, own = a && !bs.includes(a.text); return `<div class="pt" data-i="${i}">${many ? `<span class="no">${i + 1}</span>` : ''}${p.text ? `<div class="q${open ? '' : ' old'}">${twoTone(p.text)}</div>` : ''}${a && open && n.see && !many ? '<button class="chg lnk">Change</button>' : a
-      ? `<div><span class="a${own && n.see ? ' me' : ''}">${own && n.see ? 'you: ' : '✓ '}${esc(a.text)}</span>${open ? '<button class="chg lnk">Change</button>' : ''}</div>`
-      : open ? `<div class="bs">${bs.map((c, k) => `<button class="${k ? '' : 'main'}" data-say="${esc(c)}">${esc(c)}</button>`).join('')}<div class="field"><textarea class="own-t" rows="1" maxlength="4000" placeholder="${n.see ? 'If not, write' : bs.length ? 'Or write' : 'Your answer'}"></textarea></div><button class="main go">Send</button></div>` : ''}</div>`; }).join('')}</div>`;
+    return `<div class="pts${many ? ' many' : ''}">${n.points.map((p, i) => { const bs = buttonsOf(n, p), a = p.answer, own = a && !bs.includes(a.text); return `<div class="pt" data-i="${i}">${many ? `<span class="no">${i + 1}</span>` : ''}${p.text ? `<div class="q${open ? '' : ' old'}">${twoTone(p.text)}</div>` : ''}${a && open && n.see && !many ? `<button class="chg lnk">${T('Change')}</button>` : a
+      ? `<div><span class="a${own && n.see ? ' me' : ''}">${own && n.see ? T('you: ') : '✓ '}${esc(n.see && !p.choices ? T(a.text) : a.text)}</span>${open ? `<button class="chg lnk">${T('Change')}</button>` : ''}</div>`
+      : open ? `<div class="bs">${bs.map((c, k) => `<button class="${k ? '' : 'main'}" data-say="${esc(c)}">${esc(p.choices ? c : T(c))}</button>`).join('')}<div class="field"><textarea class="own-t" rows="1" maxlength="4000" placeholder="${T(n.see ? 'If not, write' : bs.length ? 'Or write' : 'Your answer')}"></textarea></div><button class="main go">${T('Send')}</button></div>` : ''}</div>`; }).join('')}</div>`;
   }
   const sure = (n) => n.see && !n.sent && n.points.every((p) => p.answer);
-  const seeHtml = (n) => `<span class="st s2">${ccn.groupOf(sid) ? `<button class="to-s" data-open="${n.from || sid}" title="Open this conversation">${esc(ccn.nameOf(n.from || sid))}</button> · ` : ''}${sure(n) ? 'you agreed ✓' : 'went on, check when you can'}</span>`;
+  const seeHtml = (n) => `<span class="st s2">${ccn.groupOf(sid) ? `<button class="to-s" data-open="${n.from || sid}" title="${T('Open this conversation')}">${esc(ccn.nameOf(n.from || sid))}</button> · ` : ''}${T(sure(n) ? 'you agreed ✓' : kinds.see.says)}</span>`;
   const closeTos = () => { tos.innerHTML = ''; root.querySelectorAll('.on').forEach((b) => { if (!b.classList.contains('mic')) b.classList.remove('on'); }); };
   // below the button, or above it where there is no room, and never past the edge of the window, also when its text arrives later
   function under(m, r) {
@@ -243,7 +248,7 @@
     const m = tos.firstChild, r = btn.getBoundingClientRect();
     m.style.left = Math.max(8, Math.min(innerWidth - 248, r.right - 240)) + 'px';
     under(m, r);
-    m.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if ('check' in b.dataset) { const on = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', on); m.querySelectorAll('[data-fork]').forEach((f) => { f.disabled = on; f.title = on ? 'A fork starts right away' : ''; }); return; } const after = !!m.querySelector('[data-check][aria-checked=true]'); closeTos(); pick(b, after); };
+    m.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if ('check' in b.dataset) { const on = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', on); m.querySelectorAll('[data-fork]').forEach((f) => { f.disabled = on; f.title = on ? T('A fork starts right away') : ''; }); return; } const after = !!m.querySelector('[data-check][aria-checked=true]'); closeTos(); pick(b, after); };
     m.onkeydown = (e) => {
       const bs = [...m.querySelectorAll('button')], i = bs.indexOf(pop.activeElement);
       if (e.key === 'Escape') { closeTos(); btn.focus(); } else if (e.key === 'ArrowDown') bs[(i + 1) % bs.length].focus(); else if (e.key === 'ArrowUp') bs[(i - 1 + bs.length) % bs.length].focus(); else return;
@@ -255,14 +260,14 @@
   // own, so for one of those the fork comes first, with the reason.
   const LONG = 500;
   function sendMenu(btn, text, send, note) {
-    const g = ccn.groupOf(sid), all = (g ? ccn.ordered(g) : [{ id: sid, name: 'This session', online: true }]).filter((s) => !s.opening);
+    const g = ccn.groupOf(sid), all = (g ? ccn.ordered(g) : [{ id: sid, name: T('This session'), online: true }]).filter((s) => !s.opening);
     const full = (s) => (s.tokens ? Math.round(s.tokens / 1000) + 'k' : '');
-    const row = (s) => { const master = g && s.id === g.master, tag = [master && 'master', g && s.id === sid && 'this one', full(s)].filter(Boolean).join(' · ');
-      return `<button role="menuitem" data-to="${s.id}" class="${s.online ? '' : 'off'}${s.fork ? ' fk' : g && !master ? ' thread' : ''}" title="${s.online ? 'online' : 'offline: it gets the note when it is back'}${s.tokens ? `; its conversation is ${full(s)} tokens long` : ''}"><i></i><span class="n">${esc(s.name)}</span><span class="r">${tag}</span></button>`; };
-    const long = text().length > LONG, waiting = notes.some((n) => n.id !== note && ['sent', 'received', 'working', 'question'].includes(n.sent?.state));
-    const fork = ccn.forks ? `<button role="menuitem" data-fork="1"><span class="ic">${FORK}</span><span class="n">In a new fork…</span></button>` : '';
-    menu(btn, `${fork && long ? `${fork}<div class="big">This is a long one. A fork does it apart, and the session stays light.</div><hr>` : ''}<div class="h">Send, and start working on it</div>${all.map(row).join('')}${g ? '' : '<button class="grp"><span class="n">Group sessions…</span></button>'}${waiting
-      ? `<hr><button role="menuitemcheckbox" data-check aria-checked="false" title="If the one before it is not done, this one is not started"><span class="ck">${icon('M3.5 8.5l3 3 6-7', 11)}</span><span class="n">Only after the one before is done</span></button>` : ''}${fork && !long ? '<hr>' + fork : ''}`,
+    const row = (s) => { const master = g && s.id === g.master, tag = [master && T('master'), g && s.id === sid && T('this one'), full(s)].filter(Boolean).join(' · ');
+      return `<button role="menuitem" data-to="${s.id}" class="${s.online ? '' : 'off'}${s.fork ? ' fk' : g && !master ? ' thread' : ''}" title="${T(s.online ? 'online' : 'offline: it gets the note when it is back')}${s.tokens ? T('; its conversation is {0} tokens long', full(s)) : ''}"><i></i><span class="n">${esc(s.name)}</span><span class="r">${tag}</span></button>`; };
+    const long = text().length > LONG, waiting = notes.some((n) => n.id !== note && ['sent', 'received', 'working', 'question', 'waiting'].includes(n.sent?.state));
+    const fork = ccn.forks ? `<button role="menuitem" data-fork="1"><span class="ic">${FORK}</span><span class="n">${T('In a new fork…')}</span></button>` : '';
+    menu(btn, `${fork && long ? `${fork}<div class="big">${T('This is a long one. A fork does it apart, and the session stays light.')}</div><hr>` : ''}<div class="h">${T('Send, and start working on it')}</div>${all.map(row).join('')}${g ? '' : `<button class="grp"><span class="n">${T('Group sessions…')}</span></button>`}${waiting
+      ? `<hr><button role="menuitemcheckbox" data-check aria-checked="false" title="${T('If the one before it is not done, this one is not started')}"><span class="ck">${icon('M3.5 8.5l3 3 6-7', 11)}</span><span class="n">${T('Only after the one before is done')}</span></button>` : ''}${fork && !long ? '<hr>' + fork : ''}`,
     (b, after) => { if (b.dataset.to) send(b.dataset.to, after); else if (b.dataset.fork) forkBox(btn, { text: text(), note }); else ccn.pick?.(); });
   }
   // a small window under one of our buttons, with its own content
@@ -277,25 +282,25 @@
     const no = m.querySelector('.cancel'); if (no) no.onclick = () => closeTos();
     return m;
   }
-  const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 48 * 60 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
+  const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? T('just now') : m < 60 ? T('{0} min ago', m) : m < 48 * 60 ? T('{0} h ago', Math.round(m / 60)) : T('{0} days ago', Math.round(m / 1440)); };
   // the session itself, or for a fork the one it came from
   const lasting = () => { const s = ccn.groupOf(sid)?.sessions.find((x) => x.id === sid); return s?.fork?.of || sid; };
   // nothing opens without this: which session it comes from, what it will know, and what it is for
   function forkBox(btn, { text = '', note } = {}) {
-    const g = ccn.groupOf(sid), can = g ? ccn.ordered(g).filter((s) => !s.fork) : [{ id: sid, name: document.title.replace(/ [-–|\\] Claude.*$/, '').trim() || 'This session' }];
-    const m = box(btn, `<h4>Open a fork</h4><label><select aria-label="Fork of">${can.map((s) => `<option value="${s.id}"${s.id === lasting() ? ' selected' : ''}>of ${esc(s.name)}</option>`).join('')}</select>${DOWN}</label>
-      <p class="what">…</p>${text ? `<p class="q">${esc(text.slice(0, 400))}</p>` : ''}<p class="bad" hidden></p><div class="btns"><button class="cancel">Cancel</button><button class="do">${text ? 'Open and send' : 'Open fork'}</button></div>`);
+    const g = ccn.groupOf(sid), can = g ? ccn.ordered(g).filter((s) => !s.fork) : [{ id: sid, name: document.title.replace(/ [-–|\\] Claude.*$/, '').trim() || T('This session') }];
+    const m = box(btn, `<h4>${T('Open a fork')}</h4><label><select aria-label="${T('Fork of')}">${can.map((s) => `<option value="${s.id}"${s.id === lasting() ? ' selected' : ''}>${T('of {0}', esc(s.name))}</option>`).join('')}</select>${DOWN}</label>
+      <p class="what">…</p>${text ? `<p class="q">${esc(text.slice(0, 400))}</p>` : ''}<p class="bad" hidden></p><div class="btns"><button class="cancel">${T('Cancel')}</button><button class="do">${T(text ? 'Open and send' : 'Open fork')}</button></div>`);
     const pick = m.querySelector('select'), what = m.querySelector('.what'), bad = m.querySelector('.bad'), go = m.querySelector('.do');
     const say = async () => {
       const of = pick.value, r = await call(`/s/${of}/sheet`); if (pick.value !== of || !m.isConnected) return;
       const name = can.find((s) => s.id === of).name;
-      what.innerHTML = `A new conversation under <b>${esc(name)}</b>, on the same files. ${r.data?.at ? `It starts from the sheet, written ${ago(r.data.at)}, not from the whole conversation.` : 'There is no sheet yet, so it will only know the project’s own files.'}`;
+      what.innerHTML = T('A new conversation under {0}, on the same files.', `<b>${esc(name)}</b>`) + ' ' + (r.data?.at ? T('It starts from the sheet, written {0}, not from the whole conversation.', ago(r.data.at)) : T('There is no sheet yet, so it will only know the project’s own files.'));
     };
     pick.onchange = say; say(); go.focus();
     go.onclick = async () => {
       go.disabled = true; bad.hidden = true;
       const r = await call(`/s/${pick.value === lasting() ? sid : pick.value}/forks`, 'POST', { name: can.find((s) => s.id === pick.value).name, by: 'person', ...(note ? { note } : text ? { text } : {}) });
-      if (r.error) { bad.textContent = 'Not opened: ' + r.error; bad.hidden = false; go.disabled = false; return; }
+      if (r.error) { bad.textContent = T('Not opened: {0}', r.error); bad.hidden = false; go.disabled = false; return; }
       if (text && !note) { draft = ''; draftSel = null; }
       closeTos(); lastHtml = ''; await ccn.refreshGroups(); refresh();
     };
@@ -303,41 +308,41 @@
   // where the notes live
   function placeMenu(btn) {
     const row = (m, ic, name) => `<button role="menuitemradio" aria-checked="${mode === m}" data-mode="${m}">${ic}<span class="n">${name}</span><span class="r">${mode === m ? TICK : ''}</span></button>`;
-    menu(btn, row('left', LEFT, 'Left panel') + row('right', RIGHT, 'Right panel') + row('float', FLOAT, 'Floating'), (b) => {
+    menu(btn, row('left', LEFT, T('Left panel')) + row('right', RIGHT, T('Right panel')) + row('float', FLOAT, T('Floating')), (b) => {
       mode = b.dataset.mode; open = true; peek = false; typing = busy = false; editing = null; chrome.storage.local.set({ mode, open }); mount(); lastHtml = ''; draw();
     });
   }
   document.addEventListener('pointerdown', (e) => { if (tos.firstChild && !e.composedPath().some((el) => el === tos || ['go', 'where'].some((c) => el.classList?.contains(c)))) closeTos(); }, true);
   // a failed change is said on the card instead of being lost quietly
-  const tell = async (path, method, body) => { const r = await call(path, method, body); await refresh(); if (r.error) { err = 'Not sent. Notes server: ' + r.error; lastHtml = ''; draw(); } return !r.error; };
+  const tell = async (path, method, body) => { const r = await call(path, method, body); await refresh(); if (r.error) { err = T('Not sent. Notes server: {0}', r.error); lastHtml = ''; draw(); } return !r.error; };
 
   function draw() {
     if (!sid) { host.remove(); closeTos(); shape = ''; return; }
     const { is, changed } = mount(); theme();
     const settle = () => { typing = busy = false; editing = null; draftSel = null; lastHtml = ''; };
     // small or folded, the notes have no room for the line: a dot says there is something to read
-    const off = ccn.broken(), warn = off.length ? '<i class="dot" title="claude.ai changed its page: open the notes to see what may not work"></i>' : '';
+    const off = ccn.broken(), warn = off.length ? `<i class="dot" title="${T('claude.ai changed its page: open the notes to see what may not work')}"></i>` : '';
     if (is === 'pill' || (is === 'float' && !open && !peek)) {
       if (busy && wrap.querySelector('.pill')) return; // it is being dragged
       settle();
-      wrap.innerHTML = `<button class="pill" title="Notes of this session: click to open, drag to move or to a side panel">${PIN}${shown().length}${warn}</button>`;
+      wrap.innerHTML = `<button class="pill" title="${T('Notes of this session: click to open, drag to move or to a side panel')}">${PIN}${shown().length}${warn}</button>`;
       const p = wrap.firstChild; place(p); p.onclick = () => { if (mode === 'float') { open = true; chrome.storage.local.set({ open }); } else peek = true; draw(); };
       drag(p);
       return;
     }
     if (!changed && (editing || busy || typing)) return; // never redraw under the person's typing, dragging or resizing
     const dock = is === 'dock', shut = dock && !open;
-    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + n.sent.state : n.see ? 'see' + (sure(n) ? ' sure' : '') : ''}"><div class="txt" title="Double-click to edit. Drag right to send, left to close, up or down to move">${n.see ? twoTone(n.text) : esc(n.text)}</div><button class="exp lnk" hidden>${full.has(n.id) ? 'Show less' : 'Show more'}</button>
-      <div class="meta"><span title="${esc(ccn.groupOf(sid) ? 'Written in ' + ccn.nameOf(n.from || sid) : '')}">${n.by === 'claude' ? 'Claude' : 'you'}</span><span>${when(n.at)}</span><span class="nid" title="Click to copy">#${n.id}</span>${ccn.groupOf(sid) && !n.sent && !n.see ? '<span class="free">not assigned</span>' : ''}</div>${n.see && !n.sent ? seeHtml(n) : ''}${n.sent ? sentHtml(n) : ''}${n.points && !n.sent?.thread.some((t) => t.points) ? pointsHtml(n) : ''}${asking === n.id
-      ? `<div class="ask">${endsFork(n) ? 'Close it and its fork?' : 'Close?'} <button class="yes">Yes</button><button class="no">No</button></div>`
-      : `<div class="acts"><button class="ib go" title="${n.sent ? 'Send again, or to another session' : 'Send to a session'}" aria-label="Send this note to a session">${PLANE}</button><button class="ib x" title="Close this note" aria-label="Close this note">${CROSS}</button></div>`}</li>`;
-    const count = shown().length, title = `Notes${count ? ` <b>${count}</b>` : ''}`;
-    const html = `<div class="card ${dock ? 'dock' : 'float'}${shut ? ' shut' : ''}"><div class="head" title="Drag to a side panel, or anywhere">${dock ? `<button class="t fold" title="${shut ? 'Show the notes' : 'Fold the notes'}" aria-expanded="${!shut}">${title}${DOWN}${shut ? warn : ''}</button><span style="flex:1"></span>` : `<span class="t">${title}</span>`}<button class="ib where" title="Where the notes are" aria-label="Where the notes are">${{ left: LEFT, right: RIGHT, float: FLOAT }[mode]}</button>${dock ? '' : `<button class="ib min" title="Minimize" aria-label="Minimize">${MINUS}</button>`}</div>
-      ${shut ? '' : `${off.length ? `<div class="off"><span>claude.ai changed its page. These may not work: ${esc(off.join(', '))}.</span><button class="ib hush" title="Hide this" aria-label="Hide this">${CROSS}</button></div>` : ''}${err ? `<div class="err">${esc(err)}</div>` : ''}
-      ${count ? `<ul>${shown().map(noteHtml).join('')}</ul>` : (err ? '' : `<div class="empty">${loaded ? 'No notes yet.' : 'Loading…'}</div>`)}
-      ${[...closing.values()].map((c) => `<div class="undo" data-id="${c.note.id}"><span>Closed: ${esc(c.note.text.slice(0, 60))}</span><button>Undo</button></div>`).join('')}
-      <div class="add"><div class="grip" title="Drag to make room"></div><div class="field"><textarea rows="1" placeholder="Add a note" title="Enter saves, Shift+Enter makes a new line" maxlength="${MAX}"></textarea>
-        <div class="row"><button class="ib mic${rec ? ' on' : ''}" title="${rec ? 'Listening… click to stop' : 'Dictate'}" aria-label="Dictate">${MIC}</button><button class="lang" title="Dictation language">${micLang.slice(0, 2).toUpperCase()}</button><span class="sp"></span>${draft.length > MAX - 300 ? `<span class="hint">${draft.length}/${MAX}</span>` : ''}<button class="ib go${draft.trim() ? ' ready' : ''}" title="Send to a session" aria-label="Send what is written to a session">${PLANE}</button></div></div></div>`}
+    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + n.sent.state + (late(n) ? ' late' : '') : n.see ? 'see' + (sure(n) ? ' sure' : '') : ''}"><div class="txt" title="${T('Double-click to edit. Drag right to send, left to close, up or down to move')}">${n.see ? twoTone(n.text) : esc(n.text)}</div><button class="exp lnk" hidden>${T(full.has(n.id) ? 'Show less' : 'Show more')}</button>
+      <div class="meta"><span title="${esc(ccn.groupOf(sid) ? T('Written in {0}', ccn.nameOf(n.from || sid)) : '')}">${n.by === 'claude' ? 'Claude' : T('you')}</span><span>${when(n.at)}</span><span class="nid" title="${T('Click to copy')}">#${n.id}</span>${ccn.groupOf(sid) && !n.sent && !n.see ? `<span class="free">${T(kinds.kept.says)}</span>` : ''}</div>${n.see && !n.sent ? seeHtml(n) : ''}${n.sent ? sentHtml(n) : ''}${n.points && !n.sent?.thread.some((t) => t.points) ? pointsHtml(n) : ''}${asking === n.id
+      ? `<div class="ask">${T(endsFork(n) ? 'Close it and its fork?' : 'Close?')} <button class="yes">${T('Yes')}</button><button class="no">${T('No')}</button></div>`
+      : `<div class="acts"><button class="ib go" title="${T(n.sent ? 'Send again, or to another session' : 'Send to a session')}" aria-label="${T('Send this note to a session')}">${PLANE}</button><button class="ib x" title="${T('Close this note')}" aria-label="${T('Close this note')}">${CROSS}</button></div>`}</li>`;
+    const count = shown().length, title = `${T('Notes')}${count ? ` <b>${count}</b>` : ''}`;
+    const html = `<div class="card ${dock ? 'dock' : 'float'}${shut ? ' shut' : ''}"><div class="head" title="${T('Drag to a side panel, or anywhere')}">${dock ? `<button class="t fold" title="${T(shut ? 'Show the notes' : 'Fold the notes')}" aria-expanded="${!shut}">${title}${DOWN}${shut ? warn : ''}</button><span style="flex:1"></span>` : `<span class="t">${title}</span>`}<button class="ib where" title="${T('Where the notes are')}" aria-label="${T('Where the notes are')}">${{ left: LEFT, right: RIGHT, float: FLOAT }[mode]}</button>${dock ? '' : `<button class="ib min" title="${T('Minimize')}" aria-label="${T('Minimize')}">${MINUS}</button>`}</div>
+      ${shut ? '' : `${off.length ? `<div class="off"><span>${T('claude.ai changed its page. These may not work: {0}.', esc(off.map((x) => T(x)).join(', ')))}</span><button class="ib hush" title="${T('Hide this')}" aria-label="${T('Hide this')}">${CROSS}</button></div>` : ''}${err ? `<div class="err">${esc(err)}</div>` : ''}
+      ${count ? `<ul>${shown().map(noteHtml).join('')}</ul>` : (err ? '' : `<div class="empty">${T(loaded ? 'No notes yet.' : 'Loading…')}</div>`)}
+      ${[...closing.values()].map((c) => `<div class="undo" data-id="${c.note.id}"><span>${T('Closed: {0}', esc(c.note.text.slice(0, 60)))}</span><button>${T('Undo')}</button></div>`).join('')}
+      <div class="add"><div class="grip" title="${T('Drag to make room')}"></div><div class="field"><textarea rows="1" placeholder="${T('Add a note')}" title="${T('Enter saves, Shift+Enter makes a new line')}" maxlength="${MAX}"></textarea>
+        <div class="row"><button class="ib mic${rec ? ' on' : ''}" title="${T(rec ? 'Listening… click to stop' : 'Dictate')}" aria-label="${T('Dictate')}">${MIC}</button><button class="lang" title="${T('Dictation language')}">${micLang.slice(0, 2).toUpperCase()}</button><span class="sp"></span>${draft.length > MAX - 300 ? `<span class="hint">${draft.length}/${MAX}</span>` : ''}<button class="ib go${draft.trim() ? ' ready' : ''}" title="${T('Send to a session')}" aria-label="${T('Send what is written to a session')}">${PLANE}</button></div></div></div>`}
       ${(dock ? (shut ? [] : ['t']) : ['l', 'r', 't', 'b', 'tl', 'tr', 'bl', 'br']).map((d) => `<div class="rz ${d}" data-d="${d}"></div>`).join('')}</div>`;
     // nothing changed since the last poll: leave the card alone (a redraw would throw away the list's scroll position)
     if (html === lastHtml && wrap.firstChild?.classList?.contains('card')) return;
@@ -372,6 +377,7 @@
       slide(li, n, shutNote, () => go?.click());
       // to the conversation that has the note, the way a click on it in the list goes there
       const to = li.querySelector('.to-s'); if (to) to.onclick = (e) => { e.stopPropagation(); const path = '/code/' + to.dataset.open, a = document.querySelector(`${ccn.page?.sidebar || 'body'} a[href="${path}"]`); if (a) a.click(); else location.href = path; };
+      const old = li.querySelector('.old.lnk'); if (old) old.onclick = () => { if (!older.delete(id)) older.add(id); draw(); };
       const more = li.querySelector('.more'); if (more) more.onclick = () => { replying.add(id); draw(); root.querySelector(`li[data-id="${id}"] .reply`)?.focus(); };
       const re = li.querySelector('.reply');
       if (re) {
@@ -534,7 +540,7 @@
         m.preventDefault(); const d = m.clientX - x0, a = Math.abs(d), side = d > 0 ? 'send' : 'shut';
         dx = Math.sign(d) * (a < far ? a : Math.min(far + (a - far) * .4, W * .6)); // past the point it gets heavier
         li.style.transform = `translateX(${dx}px) rotate(${(dx / W * 1.6).toFixed(2)}deg)`; under.style.setProperty('--p', Math.min(1, a / far).toFixed(3));
-        if (!under.classList.contains(side)) under.innerHTML = `<span class="lb">${d > 0 ? PLANE + 'Send' : CROSS + (endsFork(n) ? '<span>Close it<br>and its fork</span>' : 'Close')}</span>`;
+        if (!under.classList.contains(side)) under.innerHTML = `<span class="lb">${d > 0 ? PLANE + T('Send') : CROSS + (endsFork(n) ? `<span>${T('Close it')}<br>${T('and its fork')}</span>` : T('Close'))}</span>`;
         under.className = `under ${side}${a >= far ? ' armed' : ''}`;
       };
       move(first);
@@ -628,7 +634,7 @@
   let railW = 0;
   const railLook = document.createElement('style'), edge = document.createElement('div');
   edge.className = 'ccn-edge'; edge.tabIndex = 0;
-  for (const [k, v] of Object.entries({ role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize activity panel' })) edge.setAttribute(k, v);
+  for (const [k, v] of Object.entries({ role: 'separator', 'aria-orientation': 'vertical' })) edge.setAttribute(k, v);
   const widest = () => Math.max(320, Math.round(innerWidth * 0.55));
   const railSize = (w) => { railW = w && Math.round(Math.min(Math.max(240, w), widest())); rail(); };
   function rail() {
@@ -682,7 +688,7 @@
   async function refresh() {
     if (!sid) return;
     const r = await call(`/s/${sid}/notes`);
-    if (r.error) err = r.error === 'no-server' ? 'Set the notes server: click the extension icon.' : 'Notes server: ' + r.error;
+    if (r.error) err = r.error === 'no-server' ? T('Set the notes server: click the extension icon.') : T('Notes server: {0}', r.error);
     else { err = ''; notes = r.data; }
     loaded = true;
     draw();
@@ -693,11 +699,11 @@
     const m = location.pathname.match(/\/code\/(session_[A-Za-z0-9]+)/);
     const next = m ? m[1] : null;
     if (next === sid) return;
-    sid = next; notes = []; err = ''; editing = null; draft = ''; draftSel = null; typing = false; loaded = false; asking = null; closing.clear(); replies.clear(); replying.clear(); saying.clear(); full.clear(); closeTos(); peek = false;
+    sid = next; notes = []; err = ''; editing = null; draft = ''; draftSel = null; typing = false; loaded = false; asking = null; closing.clear(); replies.clear(); replying.clear(); saying.clear(); full.clear(); older.clear(); closeTos(); peek = false;
     clearInterval(timer);
     if (sid) { refresh(); timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS); } else draw();
   }
-  ccn.onGroups(() => draw());
+  ccn.onGroups(() => { edge.setAttribute('aria-label', T('Resize activity panel')); draw(); });
   ccn.onBroken(() => draw());
   // ---- how to tell that the notes still find their places (see page.js)
   const sideList = () => { const s = document.querySelector(page.sidebar); return s && s.offsetWidth > 200 ? s : null; };

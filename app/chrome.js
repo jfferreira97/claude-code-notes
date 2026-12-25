@@ -12,9 +12,9 @@ var chrome = (() => {
     try {
       const r = await fetch(path, { method, cache: 'no-store', keepalive: method === 'POST', headers: { 'content-type': 'application/json', ...(token ? { 'x-notes-token': token } : {}) }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(8000) });
       const data = await r.json().catch(() => null);
-      if (r.status === 401 && !asked) { asked = true; const t = prompt('Notes server token'); if (t) { localStorage.setItem(KEY + 'token', JSON.stringify(t.trim())); location.reload(); } }
+      if (r.status === 401 && !asked) { asked = true; const t = prompt(ccnWords.T('Notes server token')); if (t) { localStorage.setItem(KEY + 'token', JSON.stringify(t.trim())); location.reload(); } }
       return r.ok ? { data } : { error: data?.error || 'http ' + r.status, status: r.status };
-    } catch { return { error: 'no answer (is Tailscale on?)' }; }
+    } catch { return { error: ccnWords.T('no answer (is Tailscale on?)') }; }
   }
   return {
     runtime: { lastError: null, sendMessage: (msg, reply) => { call(msg).then(reply); }, getManifest: () => ({ version: 'app' }) },

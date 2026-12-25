@@ -16,7 +16,7 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 
 ## Setup
 
-1. **Server**, on the machine the sessions run on: `node server/server.mjs` (port 8260, on `127.0.0.1`, no dependencies). To use it from another computer, share it privately, e.g. `tailscale serve --bg --tcp 8260 tcp://127.0.0.1:8260`.
+1. **Server**, on the machine the sessions run on: `node server/server.mjs` (port 8260, on `127.0.0.1`, no dependencies). To use it from another computer, share it privately, e.g. `tailscale serve --bg --tcp 8260 tcp://127.0.0.1:8260`. The pages speak English; `NOTES_LANG=pt` on the server makes them Portuguese (every word is in `extension/words.js`).
 2. **Extension**: Chrome → `chrome://extensions` → Developer mode → **Load unpacked** → `extension/`. Click its icon and set the server, e.g. `http://<machine>.<tailnet>.ts.net:8260`.
 3. **Mod**, in each session: set `CLAUDE_CODE_PLUGIN_DIRS=<this repo>/mod`, or start Claude Code with `--plugin-dir mod/`.
 
@@ -34,13 +34,20 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 
 **Send a note.** The paper plane, on a note or beside the text box, lists the sessions of the group. A filled dot means the session is online; one that is offline gets the note when it is back.
 
-| On the note | Means |
-|---|---|
-| sent, in the queue | the session has it, and starts when it finishes what it is doing |
-| working on it | it started |
-| stopped until you answer | it asked something: type the answer in the note, or pick one of its buttons. With several questions the answers go back together, after the last one |
-| went on, check when you can (violet) | it took something for granted and works on: keep it, or say how it is |
-| done ✓ / not done | finished, with a line on what was done or why not. Under a done note, *Checked:* says how the session made sure of it, or that it could not |
+**The colour says whose turn it is.** Amber is the only one that needs you.
+
+| Colour | On the note | Means |
+|---|---|---|
+| amber | stopped until you answer | it asked something: type the answer in the note, or pick one of its buttons. With several questions the answers go back together, after the last one |
+| violet | went on, check when you can | it took something for granted and works on: keep it, or say how it is |
+| green | done ✓ | finished, with a line on what was done. *Checked:* says how the session made sure of it, or that it could not |
+| red | not done | it failed, or will not be done, and says why |
+| blue | working on it | a session is on it now |
+| teal | sent, in the queue | the session has it, and starts when it finishes what it is doing |
+| teal | waits until 26/12, 21:40, then goes on by itself | it can only go on at that time, and says why. The session is woken then; *Reply* has it go on at once. If nobody took it up by then it turns amber: *late* |
+| pink | not assigned | written down for some day: nobody works on it until you send it |
+
+A note shows the last answer; the ones before it are behind *Show 3 earlier*. A session cannot write more than 450 characters in a note.
 
 **Slide a note:** hold it with the mouse and drag it to the right to send it, or to the left to close it. It lights up when you can let go; Escape puts it back, and a closed note has an Undo for a few seconds. The buttons do the same. A double click edits the text. Drag a note up or down to give it another place in the list: from then on the order is yours, on every device.
 
@@ -121,6 +128,8 @@ Notes are kept per claude.ai session id (`session_…`), as plain JSON in `data/
 ```
 node test/e2e.cjs        # needs playwright and a Chrome that loads unpacked extensions (Chrome for Testing; CHROME=<path>)
 ```
+
+`test/words.cjs` fails when a word on the page, a row of the table of colours above or a state the mod knows is not in step with `extension/words.js`, the one list of them.
 
 The real extension, on a stand-in page with claude.ai's own structure, against the real server on a spare port. `test/same.cjs` opens the extension and the phone page side by side and fails when a note, a line, a button or what an action does is not the same in both.
 

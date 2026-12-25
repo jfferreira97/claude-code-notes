@@ -6,7 +6,7 @@
 // with CSS anchor positioning: for the page they are still where they were. Two small buttons are added: one beside the list's own heading button, one on each master (fold/unfold).
 // If claude.ai changes its page and the rows are not recognised, nothing is tagged and the list looks as it always did.
 (() => {
-  const { page } = ccn, LINK = page.sessionLink;
+  const { page } = ccn, { T } = ccnWords, LINK = page.sessionLink;
   const sidOf = (a) => a.getAttribute('href').match(/\/code\/(session_[A-Za-z0-9]+)/)?.[1];
   const NS = 'http://www.w3.org/2000/svg';
   const svg = (d) => { const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('width', 16); s.setAttribute('height', 16); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', 1.3); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); s.append(p); return s; };
@@ -114,7 +114,7 @@
       if (!open && r.sid === g.master && l?.mood !== 'needs') {
         const of = (mood) => ccn.ordered(g).filter((x) => !shown.some((y) => y.sid === x.id) && ccn.line(x)?.mood === mood), [s] = of('needs'), done = of('done'), [w] = of('see');
         if (s) l = { mood: 'needs', text: s.name + ': ' + ccn.line(s).text }; else if (!l && w) l = { mood: 'see', text: w.name + ': ' + ccn.line(w).text };
-        else if (!l && done.length) l = { mood: 'done', text: 'Done · ' + done.map((x) => x.name).join(', ') };
+        else if (!l && done.length) l = { mood: 'done', text: T('Done') + ' · ' + done.map((x) => x.name).join(', ') };
       }
       if (!l || cramped > 3) continue;
       const els = chain(r);
@@ -224,7 +224,7 @@
       top.row.append(b);
     }
     set(b, 'data-group', g.id); set(b, 'aria-expanded', open);
-    const label = `${open ? 'Hide' : 'Show'} the ${g.sessions.length - 1} thread${g.sessions.length > 2 ? 's' : ''} of ${titleOf(top.a)}`;
+    const label = g.sessions.length > 2 ? T(open ? 'Hide the {0} threads of {1}' : 'Show the {0} threads of {1}', g.sessions.length - 1, titleOf(top.a)) : T(open ? 'Hide the 1 thread of {1}' : 'Show the 1 thread of {1}', 1, titleOf(top.a));
     set(b, 'aria-label', label);
   }
 
@@ -238,13 +238,13 @@
     if (!own) { old?.remove(); return; }
     let at = own; while (at.parentElement.children.length === 1) at = at.parentElement; // the button's own wrappers
     // the page shows its heading buttons on hover; ours stays in sight until there is a first group
-    if (old && (old.nextElementSibling === at || old.nextElementSibling === own)) { set(old, 'data-first', ccn.groups.length ? null : ''); return; }
+    if (old && (old.nextElementSibling === at || old.nextElementSibling === own)) { set(old, 'data-first', ccn.groups.length ? null : ''); set(old, 'title', T('Group sessions')); set(old, 'aria-label', old.title); return; }
     old?.remove();
     const b = own.cloneNode(true);
     for (const el of [b, ...b.querySelectorAll('*')]) for (const a of [...el.attributes]) if (/^(id|title|aria-(?!hidden).*|data-(base-ui|state|open|popup|list-menu|row-action).*)$/.test(a.name)) el.removeAttribute(a.name);
     let icon = b; while (icon.lastElementChild) icon = icon.lastElementChild;
     icon.textContent = ''; icon.append(svg(TREE)); icon.style.display = 'inline-flex';
-    b.classList.add('ccn-group'); b.type = 'button'; b.title = 'Group sessions'; b.setAttribute('aria-label', 'Group sessions');
+    b.classList.add('ccn-group'); b.type = 'button'; b.title = T('Group sessions'); b.setAttribute('aria-label', b.title);
     b.addEventListener('pointerdown', (e) => e.stopPropagation());
     b.addEventListener('click', (e) => { e.stopPropagation(); if (picking) stop(); else if (ccn.groups.length) menu(b); else start(null); });
     set(b, 'data-first', ccn.groups.length ? null : '');
@@ -288,7 +288,7 @@
   async function done() {
     const all = rows(), p = picking, name = (sid) => (all.get(sid) && titleOf(all.get(sid).a)) || p.group?.sessions.find((s) => s.id === sid)?.name || sid;
     const r = await ccn.call('/groups/' + (p.group?.id || 'new'), 'PUT', { master: p.master, sessions: p.sids.map((id) => ({ id, name: name(id) })) });
-    if (r.error) { err = r.error === 'no-server' ? 'Set the notes server first: click the extension icon.' : 'Not saved. Notes server: ' + r.error; apply(); return; }
+    if (r.error) { err = r.error === 'no-server' ? T('Set the notes server first: click the extension icon.') : T('Not saved. Notes server: {0}', r.error); apply(); return; }
     await ccn.refreshGroups(); stop();
   }
 
@@ -330,10 +330,10 @@
     paint(side);
     const all = rows(), n = picking.sids.length, m = all.get(picking.master);
     const name = m ? titleOf(m.a) : picking.group?.sessions.find((s) => s.id === picking.master)?.name;
-    const html = `<div class="bar" role="dialog" aria-label="Group sessions">
-      ${err ? `<p class="err">${ccn.esc(err)}</p>` : n === 0 ? '<p>Pick the sessions that go together. <span class="dim">The first one is the master.</span></p>'
-        : `<p><b>${ccn.esc(name || '')}</b> <span class="dim">${n === 1 ? 'is the master. Now pick its threads.' : `with ${n - 1} thread${n > 2 ? 's' : ''}`}</span></p>`}
-      <div class="btns"><button class="no">Cancel</button><button class="go" ${n < 2 ? 'disabled' : ''}>${picking.group ? 'Save' : 'Group'}</button></div></div>`;
+    const html = `<div class="bar" role="dialog" aria-label="${T('Group sessions')}">
+      ${err ? `<p class="err">${ccn.esc(err)}</p>` : n === 0 ? `<p>${T('Pick the sessions that go together.')} <span class="dim">${T('The first one is the master.')}</span></p>`
+        : `<p><b>${ccn.esc(name || '')}</b> <span class="dim">${n === 1 ? T('is the master. Now pick its threads.') : T(n > 2 ? 'with {0} threads' : 'with {0} thread', n - 1)}</span></p>`}
+      <div class="btns"><button class="no">${T('Cancel')}</button><button class="go" ${n < 2 ? 'disabled' : ''}>${T(picking.group ? 'Save' : 'Group')}</button></div></div>`;
     if (html !== stripHtml) {
       strip.innerHTML = stripHtml = html;
       strip.querySelector('.no').onclick = stop;
@@ -347,7 +347,7 @@
     if (pop.firstChild) return close();
     const side = sidebar(); if (!side) return; paint(side);
     pop.innerHTML = `<div class="menu" role="menu">${ccn.groups.map((g) => `<div class="h">${ccn.esc(ccn.nameOf(g.master))}</div>
-      <button role="menuitem" data-edit="${ccn.esc(g.id)}">Edit group</button>${g.sessions.some((s) => s.fork) ? '' : `<button role="menuitem" data-drop="${ccn.esc(g.id)}">Ungroup</button>`}`).join('<hr>')}<hr><button role="menuitem" data-new="1">New group</button></div>`;
+      <button role="menuitem" data-edit="${ccn.esc(g.id)}">${T('Edit group')}</button>${g.sessions.some((s) => s.fork) ? '' : `<button role="menuitem" data-drop="${ccn.esc(g.id)}">${T('Ungroup')}</button>`}`).join('<hr>')}<hr><button role="menuitem" data-new="1">${T('New group')}</button></div>`;
     const r = at.getBoundingClientRect(), m = pop.firstChild; m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = r.bottom + 4 + 'px';
     m.onclick = async (e) => {
       const b = e.target.closest('button'); if (!b) return;
@@ -376,7 +376,7 @@
     const side = sidebar(); if (!side || !row.isConnected) return;
     const st = status(row), all = rows(), g = on === 'fold' && ccn.groups.find((x) => x.id === row.querySelector('.ccn-fold')?.dataset.group);
     const html = g ? `<div>${ccn.esc(row.querySelector('.ccn-fold').getAttribute('aria-label'))}</div>` + (folded.has(g.id) ? ccn.ordered(g).slice(1).map((s) => { const r = all.get(s.id), w = r && status(r.row).word; return `<div>${ccn.esc(r ? titleOf(r.a) : s.name)}${w ? ` <span class="dim">${ccn.esc(w)}</span>` : ''}</div>`; }).join('') : '')
-      : on === 'fold' || !st.word ? '' : `<b>${ccn.esc(st.word)}</b>${MEANS[st.word] ? `<div>${MEANS[st.word]}</div>` : ''}${st.where ? `<div class="dim">${ccn.esc(st.where)}</div>` : ''}`;
+      : on === 'fold' || !st.word ? '' : `<b>${ccn.esc(st.word)}</b>${MEANS[st.word] ? `<div>${T(MEANS[st.word])}</div>` : ''}${st.where ? `<div class="dim">${ccn.esc(st.where)}</div>` : ''}`;
     if (!html) return;
     paint(side); hint.innerHTML = `<div class="tip" role="tooltip">${html}</div>`;
     const r = row.getBoundingClientRect(), t = hint.firstChild, w = t.offsetWidth, h = t.offsetHeight, right = side.getBoundingClientRect().right + 6;

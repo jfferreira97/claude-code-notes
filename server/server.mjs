@@ -12,7 +12,8 @@
 // POST   /s/:sid/notes/:id/send   { to, by }       -> note   that session starts working on it
 // POST   /s/:sid/notes/:id/answer { text }         -> note   the person answers; the session gets it again
 // POST   /s/:sid/notes/:id/point  { i, text }      -> note   the person answers one of the things a note asks; no text takes it back
-// POST   /s/:sid/notes/:id/state  { state, text }  -> note   the session's side: received, working, done, question, notdone
+// POST   /s/:sid/notes/:id/state  { state, text }  -> note   the session's side: received, working, done, question, notdone,
+//                                                             or waiting with { until }: it comes back to the session by itself then
 //        "send" and a new note take { after: true }: it waits until the last unfinished note that was sent is done
 // PUT    /s/:sid/notes            { order: [id] }  -> { ok }   the person put the notes in this order (kept on each as `pos`)
 // GET    /s/:sid/inbox?tokens=N&busy=1             -> notes sent to this session that it has not picked up yet (and how full it is)
@@ -22,7 +23,7 @@
 // POST   /s/:sid/forks            { name, note | text } -> { id, name }   opens a fork: a new session that starts from the sheet; the note goes to it
 // POST   /s/:sid/forks            { adopt, name }  one the person opened from claude.ai's own menu: it goes under this session, and is started
 // DELETE /s/:sid/forks                             -> { ok }   closes this session, which is a fork
-// GET    /config                                   -> { forks, max }   forks need NOTES_FORK_CMD, see README
+// GET    /config                                   -> { forks, max, lang }   forks need NOTES_FORK_CMD, see README
 // GET    /s/:sid/events?after=N                    -> { events: [{ n, at, kind, note, before }], last }
 //
 // POST   /s/:sid/status  { state, since, from, said, needs, until, quiet, read, background, spoke, blocked, name, words }   what its mod says of the session
@@ -50,6 +51,7 @@ const DATA = resolve(process.env.DATA || join(import.meta.dirname, '..', 'data')
 const TOKEN = process.env.NOTES_TOKEN || '';
 const HOSTS = (process.env.NOTES_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
 const FORK_CMD = process.env.NOTES_FORK_CMD || '';
+const LANG = /^pt/i.test(process.env.NOTES_LANG || '') ? 'pt' : 'en'; // of the pages
 const FORKS_MAX = +(process.env.NOTES_FORKS_MAX || 2);
 mkdirSync(DATA, { recursive: true });
 
@@ -76,7 +78,11 @@ const visible = (sid) => {
 };
 // a session does its notes one by one, in the order they were sent; one sent "after" another waits until that one is done, also when
 // another session has it
-const OPEN = ['sent', 'received', 'working', 'question'];
+// the kinds of notes, from the same list the pages read
+const KINDS = new Function(readFileSync(join(import.meta.dirname, '..', 'extension', 'words.js'), 'utf8') + ';return ccnWords.kinds')();
+const OPEN = Object.keys(KINDS).filter((k) => KINDS[k].open);
+// nothing to do before a certain time: it is not over, so what comes after it stays put, and then it goes back to its session
+const WAIT_MAX = 60 * 86400e3, due = (n) => n.sent.state === 'waiting' && Date.parse(n.sent.until) <= Date.now();
 const every = () => [...store.values()].flat();
 const queueOf = (to) => every().filter((n) => n.sent?.to === to && OPEN.includes(n.sent.state)).sort((a, b) => a.sent.at.localeCompare(b.sent.at));
 const held = (n) => { const b = n.sent.after && every().find((x) => x.id === n.sent.after); return !!b?.sent && b.sent.state !== 'done'; };
@@ -90,7 +96,7 @@ const lastOpen = (sid, to, but) => {
 const inLine = (n) => {
   if (!n.sent || !['sent', 'received'].includes(n.sent.state)) return n;
   const q = queueOf(n.sent.to), i = q.findIndex((x) => x.id === n.id);
-  return { ...n, sent: { ...n.sent, before: q.slice(0, Math.max(0, i)).filter((x) => x.sent.state !== 'question').length, held: held(n) } };
+  return { ...n, sent: { ...n.sent, before: q.slice(0, Math.max(0, i)).filter((x) => !['question', 'waiting'].includes(x.sent.state)).length, held: held(n) } };
 };
 const ownerOf = (sid, id) => { const n = visible(sid).find((x) => x.id === id); return n && (n.from || sid); };
 
@@ -303,7 +309,7 @@ for (const s of groups.flatMap((g) => g.sessions).filter((x) => x.opening)) { ea
 
 // ---- the page for a phone: its own few files, and the extension's, which run in it as they are
 const HERE = join(import.meta.dirname, '..'), TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', png: 'image/png', webmanifest: 'application/manifest+json' };
-const APP = new Map([['/', 'app/index.html'], ...['app.js', 'app.css', 'chrome.js', 'icon.png', 'manifest.webmanifest'].map((f) => ['/app/' + f, 'app/' + f]), ...['shared.js', 'page.js', 'content.js', 'sidebar.js'].map((f) => ['/app/extension/' + f, 'extension/' + f])]);
+const APP = new Map([['/', 'app/index.html'], ...['app.js', 'app.css', 'chrome.js', 'icon.png', 'manifest.webmanifest'].map((f) => ['/app/' + f, 'app/' + f]), ...['words.js', 'shared.js', 'page.js', 'content.js', 'sidebar.js'].map((f) => ['/app/extension/' + f, 'extension/' + f])]);
 function appFile(res, path) {
   const f = APP.get(/^\/code\/session_\w+$/.test(path) ? '/' : path); if (!f) return false;
   let data; try { data = readFileSync(join(HERE, f)); } catch { return false; }
@@ -338,7 +344,7 @@ const agreed = (n) => n.see && !n.sent && n.points.every((p) => p.answer);
 // one the person agreed with goes away by itself, once the sheet of its session was written with that in it
 const settle = (sid) => { const at = sheet(sid).at, old = load(sid), left = old.filter((n) => !agreed(n) || Date.now() - Math.max(...n.points.map((p) => Date.parse(p.answer.at))) < SETTLE_MS || (at && n.points.some((p) => p.answer.at > at))); if (left.length < old.length) save(sid, left); };
 const who = (by) => (by === 'claude' ? 'claude' : 'person');
-const STATES = ['received', 'working', 'done', 'question', 'notdone'];
+const STATES = Object.keys(KINDS).filter((k) => !['sent', 'see', 'kept'].includes(k)); // what a session can say of a note it has
 
 async function groupRoutes(req, res, id) {
   if (req.method === 'GET' && !id) return send(res, 200, groups.map(withOnline));
@@ -389,10 +395,12 @@ async function noteAction(req, res, owner, i, action) {
   } else if (action === 'answer') {
     const text = clean(b.text);
     if (!note.sent || !text) return send(res, 400, { error: note.sent ? 'text' : 'this note was not sent' });
-    note.sent.thread.push({ by: 'person', text, at: now() }); note.sent.state = 'sent'; note.sent.after = undefined; // an answer means: go on, whatever it waited for
+    note.sent.thread.push({ by: 'person', text, at: now() }); note.sent.state = 'sent'; note.sent.after = note.sent.until = undefined; // an answer means: go on, whatever it waited for
   } else if (action === 'state') {
     if (!note.sent || !STATES.includes(b.state)) return send(res, 400, { error: 'state' });
-    const text = clean(b.text);
+    const text = clean(b.text), until = Date.parse(b.until);
+    if (b.state === 'waiting' && !(text && until > Date.now() && until < Date.now() + WAIT_MAX)) return send(res, 400, { error: 'waiting needs a text, and a time to come (until) in the next 60 days' });
+    note.sent.until = b.state === 'waiting' ? new Date(until).toISOString() : undefined;
     if (text) note.sent.thread.push({ by: 'claude', text, checked: (b.state === 'done' && clean(b.checked)) || undefined, at: now() });
     note.sent.state = b.state; if (b.state === 'question') note.points = pointsOf(b.points) || (choicesOf(b.choices) ? [{ choices: choicesOf(b.choices) }] : undefined);
     if (b.state === 'notdone') { save(owner, notes); stopWaiting(note.id); }
@@ -423,7 +431,7 @@ createServer(async (req, res) => {
   if (url.pathname === '/health') return send(res, 200, { ok: true });
   if (s === 'groups') return groupRoutes(req, res, sid);
   if (s === 'page') return pageRoute(req, res);
-  if (s === 'config') return send(res, 200, { forks: !!FORK_CMD, max: FORKS_MAX });
+  if (s === 'config') return send(res, 200, { forks: !!FORK_CMD, max: FORKS_MAX, lang: LANG });
   if (s === 'sessions' && req.method === 'GET' && !sid) return send(res, 200, alone());
   if (s === 'sessions' && req.method === 'PATCH') {
     const name = clean((await body(req)).name).slice(0, 200);
@@ -438,7 +446,7 @@ createServer(async (req, res) => {
   }
   if (what === 'inbox' && req.method === 'GET') {
     seen.set(sid, { at: Date.now(), tokens: Math.round((+url.searchParams.get('tokens') || 0) / 1000) * 1000, busy: url.searchParams.get('busy') === '1' });
-    return send(res, 200, [...load(sid).filter((n) => n.sent?.to === sid), ...incoming(sid)].filter((n) => ['sent', 'received'].includes(n.sent.state) && !held(n)).sort((a, b) => a.sent.at.localeCompare(b.sent.at)));
+    return send(res, 200, [...load(sid).filter((n) => n.sent?.to === sid), ...incoming(sid)].filter((n) => (['sent', 'received'].includes(n.sent.state) || due(n)) && !held(n)).sort((a, b) => a.sent.at.localeCompare(b.sent.at)));
   }
   if (what === 'status') return statusRoute(req, res, sid);
   if (what === 'seen' && req.method === 'POST') { look(sid); return send(res, 200, { ok: true }); }

@@ -2,7 +2,7 @@
 // sidebar.js makes the tree and the lines under the names, content.js the notes, as on a computer.
 // A touch on a session shows its notes. The button at its end opens it in the Claude app.
 (() => {
-  const list = document.getElementById('list'), unopened = document.getElementById('unopened'), { esc } = ccn;
+  const list = document.getElementById('list'), unopened = document.getElementById('unopened'), { esc } = ccn, { T } = ccnWords;
   const icon = (d) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
   const OPEN = icon('M7 3.5H4.5a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V9M9.5 3h3.5v3.5M13 3 7.8 8.2');
   const phone = /iPhone|iPad|Android/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
@@ -17,22 +17,23 @@
   // the conversation itself is not on this page, so nothing here counts as having read it; opening it does
   ccn.current = () => null;
 
-  const ago = (ms) => { if (!ms) return ''; const m = Math.floor((Date.now() - ms) / 60000); return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + ' d'; };
+  const ago = (ms) => { if (!ms) return ''; const m = Math.floor((Date.now() - ms) / 60000); return m < 1 ? T('now') : m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + ' d'; };
   let alone = [], drawn = '', loaded = false, failed = '';
   function choose(sid) { history.replaceState(null, '', '/code/' + sid); localStorage.setItem('chosen', sid); draw(); }
   function draw() {
+    unopened.querySelector('span').textContent = T('Nothing opened?'); unopened.querySelector('button').textContent = T('Open on claude.ai'); document.documentElement.lang = ccnWords.lang; document.title = T('Notes'); document.querySelector('.dframe-sidebar').setAttribute('aria-label', T('Sessions'));
     if (!loaded) return; // half of the list would choose the wrong session
     const all = [...ccn.groups.flatMap((g) => ccn.ordered(g)), ...alone.filter((s) => !ccn.groupOf(s.id))].filter((s) => /^session_/.test(s.id));
     if (all.length && !all.some((s) => s.id === chosen())) { const last = localStorage.getItem('chosen'); return choose((all.find((s) => s.id === last) || all[0]).id); }
     // the line under the name of a session in a group is sidebar.js's work; one in no group gets the same here
     const line = (s) => { const l = !ccn.groupOf(s.id) && ccn.line(s); return l ? ` data-line="${esc(l.text)}" data-mood="${l.mood}"` : ''; };
-    const row = (s) => `<div data-row-key="code:${s.id}" class="df-drag-shiftable"><div><ul class="r" role="none"><li class="sb-row"><a class="sb-row-main" href="/code/${s.id}"${line(s)}${s.id === chosen() ? ' aria-current="page"' : ''}><div class="dframe-fade-label"><span data-plain-title>${esc(s.name)}</span></div></a><span class="ago" data-ago="${s.id}"></span><button type="button" class="cds-btn open" data-open="${s.id}" aria-label="Open ${esc(s.name)} in Claude">${OPEN}</button></li></ul></div></div>`;
-    const html = `<div data-row-key="label:recents" class="df-drag-shiftable"><div class="sb-head"><h2>Sessions</h2><div style="display:flex;gap:4px"><span data-new><button type="button" class="cds-btn" aria-label="New session in Claude"><i class="plus"></i></button></span><span data-again><button type="button" class="cds-btn" aria-label="Refresh"><span aria-hidden="true"><i class="again"></i></span></button></span></div></div></div><div style="display:contents">${all.map(row).join('') || `<div class="none">${failed ? 'The notes server gives no answer. Is Tailscale on?' : 'No sessions yet.'}</div>`}</div>`;
+    const row = (s) => `<div data-row-key="code:${s.id}" class="df-drag-shiftable"><div><ul class="r" role="none"><li class="sb-row"><a class="sb-row-main" href="/code/${s.id}"${line(s)}${s.id === chosen() ? ' aria-current="page"' : ''}><div class="dframe-fade-label"><span data-plain-title>${esc(s.name)}</span></div></a><span class="ago" data-ago="${s.id}"></span><button type="button" class="cds-btn open" data-open="${s.id}" aria-label="${T('Open {0} in Claude', esc(s.name))}">${OPEN}</button></li></ul></div></div>`;
+    const html = `<div data-row-key="label:recents" class="df-drag-shiftable"><div class="sb-head"><h2>${T('Sessions')}</h2><div style="display:flex;gap:4px"><span data-new><button type="button" class="cds-btn" aria-label="${T('New session in Claude')}"><i class="plus"></i></button></span><span data-again><button type="button" class="cds-btn" aria-label="${T('Refresh')}"><span aria-hidden="true"><i class="again"></i></span></button></span></div></div></div><div style="display:contents">${all.map(row).join('') || `<div class="none">${T(failed ? 'The notes server gives no answer. Is Tailscale on?' : 'No sessions yet.')}</div>`}</div>`;
     if (html !== drawn) list.innerHTML = drawn = html;
     // at the end of the row: a dot while it works, "offline", or when it last answered
     for (const s of all) {
-      const el = list.querySelector(`[data-ago="${s.id}"]`), run = s.online && s.status?.state === 'working', t = run ? '' : s.online ? ago(s.status?.last) : 'offline'; if (!el) continue;
-      if (el.textContent !== t) el.textContent = t; el.classList.toggle('run', run); if (run) el.setAttribute('aria-label', 'Working'); else el.removeAttribute('aria-label');
+      const el = list.querySelector(`[data-ago="${s.id}"]`), run = s.online && s.status?.state === 'working', t = run ? '' : s.online ? ago(s.status?.last) : T('offline'); if (!el) continue;
+      if (el.textContent !== t) el.textContent = t; el.classList.toggle('run', run); if (run) el.setAttribute('aria-label', T('Working')); else el.removeAttribute('aria-label');
     }
   }
 
