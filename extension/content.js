@@ -205,7 +205,7 @@
   const stateOf = (n) => {
     const s = ccn.groupOf(n.sent.to)?.sessions.find((x) => x.id === n.sent.to), q = n.sent.before;
     if (s?.opening && n.sent.state === 'sent') return T('opening the fork…');
-    if (n.sent.cancel && ['sent', 'received', 'working'].includes(n.sent.state)) return T(s && !s.online ? 'cancelled, the session answers when it is back' : 'cancelling, its session answers in a moment');
+    if (n.sent.cancel && n.sent.thread?.at(-1)?.cancel && ['sent', 'received', 'working'].includes(n.sent.state)) return T(s && !s.online ? 'cancelled, the session answers when it is back' : 'cancelling, its session answers in a moment');
     if (n.sent.state === 'waiting') return late(n) ? T('late since {0}', soon(n.sent.until)) + (s?.online ? '' : T(', the session is offline')) : T(kinds.waiting.says, soon(n.sent.until));
     if (n.sent.held) return T('waiting until #{0} is done', n.sent.after);
     if (q && s?.online) return T('in the queue, {0} before it', q);

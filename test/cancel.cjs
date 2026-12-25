@@ -40,6 +40,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SERVER, SID }) => {
   ok(await has(a.id, /loses results/) && await li(a.id).locator('[data-say]').count() === 2 && (await one(a.id)).sent.cancel, 'the session asks before it lets go: what is lost, and two buttons');
   if (shots) await page.screenshot({ path: path.join(shots, 'cancel-question.png') });
   await li(a.id).locator('[data-say="Keep it as it was"]').click(); ok(await until(async () => (await inbox()) === a.id), 'the answer goes back to it');
+  ok(await until(async () => !await li(a.id).locator('[data-say]').count() && !/stopped until|cancelling/.test(await words(a.id))), 'and the note does not go on saying that it is being cancelled');
   await state(a.id, 'waiting', 'Kept, for the same time.', { until: a.sent.until }); n = await one(a.id);
   ok(n.sent.state === 'waiting' && !n.sent.cancel && n.why === a.why && n.plan === a.plan && n.sent.until === a.sent.until, 'kept: it waits as before, with what it is for');
 
