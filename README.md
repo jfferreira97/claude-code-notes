@@ -87,7 +87,9 @@ The words are the note's own, or, for work without a note, the summary claude.ai
 
 Each time costs one request that reads the conversation, from the cache as a rule, and adds nothing to it. A session outside a group and without a sheet is left alone.
 
-**Forks.** Use *Fork* in claude.ai's own menu, on any device: it has the whole conversation, and is started by itself within about 15 seconds. Or send a note *In a new fork…*: it starts from the sheet, which is lighter, and is named after the note; a long note offers it first. Only you open forks, never a session. A fork works on the same files as its session, not on a copy. It closes when you delete or archive its conversation; closing its notes leaves it open. Two at a time (`NOTES_FORKS_MAX`).
+**Forks.** Use *Fork* in claude.ai's own menu, on any device: it has the whole conversation, and is started by itself within about 15 seconds. Or send a note *In a new fork…*: it starts from the sheet, which is lighter, and is named after the note; a long note offers it first. Only you open forks, never a session. A fork works on the same files as its session, not on a copy. It closes when you delete or archive its conversation; closing its notes leaves it open. Two at a time (`NOTES_FORKS_MAX`). If one turns into lasting work, tell it that it stays: it becomes a session like the others, with a sheet of its own.
+
+**Parts of a group.** Some sessions of a group can share a main sheet (up to 4,000 characters) with what holds for all of them. Each starts with it, beside its own, and is told when another one changes it.
 
 A note you only pin starts nothing: Claude sees it in its context the next time you talk.
 Notes written in, or sent to, another session stay out of a session's context; Claude can still list them.
@@ -110,10 +112,10 @@ How a session is started depends on your machine, so the server runs a command o
 
 | | |
 |---|---|
-| `FORK_ACTION` | `open` or `close` |
+| `FORK_ACTION` | `open`, `close`, or `stay` (it is a lasting session from now on: do not stop it) |
 | `FORK_OF` | the session it is a fork of (`session_…`) |
 | `FORK_N`, `FORK_NAME` | its number, and the name to give it |
-| `FORK_SESSION` | on `close`, the fork's own session; on `open`, only for one made from claude.ai's menu: it exists already, so start it (`claude remote-control --session-id …`) instead of making one |
+| `FORK_SESSION` | on `close` and `stay`, the fork's own session; on `open`, only for one made from claude.ai's menu: it exists already, so start it (`claude remote-control --session-id …`) instead of making one |
 
 On `open` it starts a Claude Code session with the mod, reachable from claude.ai, and prints its id (`session_…`) on a line; or `error: why`, which is shown to you.
 

@@ -19,8 +19,10 @@
 //        "send" and a new note take { after: true }: it waits until the last unfinished note that was sent is done
 // PUT    /s/:sid/notes            { order: [id] }  -> { ok }   the person put the notes in this order (kept on each as `pos`)
 // GET    /s/:sid/inbox?tokens=N&busy=1             -> notes sent to this session that it has not picked up yet (and how full it is)
-// GET    /s/:sid/sheet                             -> { of, name, text, at }   the session's sheet (a fork's: the one of the session it came from)
+// GET    /s/:sid/sheet                             -> { of, name, text, at, shared }   the session's sheet (a fork's: the one of the session it came from)
 // PUT    /s/:sid/sheet            { text }         -> the same   replaces it (kept as data/<sid>.sheet.md, the old ones in .sheets.jsonl)
+//                                 { text, stay }   -> the same   a fork that stays: from now on a lasting session, and this is its own sheet
+//                                 { text, shared } -> the same   replaces the main sheet, of the part of the group it is in (`shared` in the answer)
 // POST   /s/:sid/sheet            { text }         -> the same   adds one line under "From the forks"
 // POST   /s/:sid/forks            { name, note | text } -> { id, name }   opens a fork: a new session that starts from the sheet; the note goes to it
 // POST   /s/:sid/forks            { adopt, name }  one the person opened from claude.ai's own menu: it goes under this session, and is started
@@ -33,7 +35,8 @@
 //                                                     ask-<session>: answered (point) it becomes a real note, closed it is not asked any more
 // POST   /s/:sid/seen                              -> { ok }   the person looked at the session
 // GET    /groups                                   -> [{ id, master, sessions: [{ id, name, online }] }]
-// PUT    /groups/:id              { master, sessions: [{ id, name }] }   (id "new" makes one) -> group
+// PUT    /groups/:id              { master, sessions: [{ id, name }], parts: [{ id, name, sessions: [id] }] }   (id "new" makes one; parts: sessions of it
+//                                 that belong closer together and share a main sheet; left out, they stay as they are) -> group
 // DELETE /groups/:id                               -> { ok }
 // GET    /page                                     -> { part: { ok, bad } }   when each part of the extension was last seen working on
 //                                                     claude.ai's page, and since when it is not, with the shape of the page there
@@ -117,7 +120,11 @@ const hears = (owner, note) => note.sent?.to || owner;
 // ---- groups: which sessions belong together, and which one is the master
 const GROUPS = join(DATA, 'groups.index.json'); // the dots keep it apart from any session id
 let groups = readJson(GROUPS, []);
-const saveGroups = () => writeJson(GROUPS, groups);
+const saveGroups = () => {
+  // a part is made of lasting sessions of its group
+  for (const g of groups) if (g.parts) { for (const p of g.parts) p.sessions = p.sessions.filter((id) => g.sessions.some((s) => s.id === id && !s.fork)); g.parts = g.parts.filter((p) => p.sessions.length); if (!g.parts.length) delete g.parts; }
+  writeJson(GROUPS, groups);
+};
 const seen = new Map(); // session id -> { at, tokens, busy }: when its mod last asked for its inbox, and what it said of itself
 const online = (sid) => Date.now() - (seen.get(sid)?.at || 0) < 20000;
 const withOnline = (g) => ({ ...g, sessions: g.sessions.map((s) => ({ ...s, online: online(s.id), tokens: seen.get(s.id)?.tokens || undefined, status: statusOf(s.id) })) });
@@ -192,23 +199,32 @@ const member = (sid) => groups.flatMap((g) => g.sessions).find((s) => s.id === s
 
 // ---- sheets: the memory of a session, on one page. It outlives the conversation: the mod puts it back when one starts, after a
 // summary, and in every fork.
-const SHEET_MAX = 8000, NEWS = '## From the forks';
+const SHEET_MAX = 8000, SHARED_MAX = 4000, NEWS = '## From the forks';
 const lastsFor = (sid) => member(sid)?.fork?.of || sid; // a fork has no sheet of its own
+const partOf = (sid) => groups.flatMap((g) => g.parts || []).find((p) => p.sessions.includes(sid));
+const readSheet = (key) => { const f = file(key, '.sheet.md'), has = existsSync(f); return { text: has ? readFileSync(f, 'utf8') : '', at: has ? statSync(f).mtime.toISOString() : null }; };
 const sheet = (sid) => {
-  const of = lastsFor(sid), f = file(of, '.sheet.md'), has = existsSync(f);
-  return { of, name: member(of)?.name, text: has ? readFileSync(f, 'utf8') : '', at: has ? statSync(f).mtime.toISOString() : null };
+  const of = lastsFor(sid), p = partOf(of);
+  return { of, name: member(of)?.name, ...readSheet(of), shared: p && { name: p.name, ...readSheet('part-' + p.id) } };
 };
 function writeSheet(sid, text) {
-  const old = sheet(sid), f = file(sid, '.sheet.md');
+  const old = readSheet(sid), f = file(sid, '.sheet.md');
   if (old.text) appendFileSync(file(sid, '.sheets.jsonl'), JSON.stringify({ at: old.at, text: old.text }) + '\n');
   writeFileSync(f + '.tmp', text + '\n'); renameSync(f + '.tmp', f);
 }
 async function sheetRoute(req, res, sid) {
   if (req.method === 'GET') return send(res, 200, sheet(sid));
   // the size counts in every conversation that starts with it, so a long one is refused instead of cut
-  const text = String((await body(req)).text ?? '').replace(/\r/g, '').trim();
+  const b = await body(req), text = String(b.text ?? '').replace(/\r/g, '').trim();
   if (!text) return send(res, 400, { error: 'text' });
-  if (req.method === 'PUT') {
+  if (req.method === 'PUT' && b.shared) {
+    const p = partOf(lastsFor(sid)), from = member(sid)?.name || sid;
+    if (!p) return send(res, 409, { error: 'this session is in no part of a group: it shares no main sheet' });
+    if (text.length > SHARED_MAX) return send(res, 400, { error: `too long: ${text.length} characters, the most is ${SHARED_MAX}` });
+    writeSheet('part-' + p.id, text);
+    for (const x of p.sessions) if (x !== sid) news(x, `${from} changed the main sheet of "${p.name}": read it with the sheet tool before relying on the one you started with`);
+  } else if (req.method === 'PUT') {
+    if (b.stay && member(sid)?.fork && text.length <= SHEET_MAX) try { await stayFork(sid); } catch (e) { return send(res, 500, { error: e.message }); }
     if (member(sid)?.fork) return send(res, 409, { error: 'the sheet belongs to the session this fork came from: add a line to it instead' });
     if (text.length > SHEET_MAX) return send(res, 400, { error: `too long: ${text.length} characters, the most is ${SHEET_MAX}` });
     writeSheet(sid, text);
@@ -223,7 +239,7 @@ async function sheetRoute(req, res, sid) {
 const news = (sid, text) => appendFileSync(file(sid, '.events.jsonl'), JSON.stringify({ n: events(sid).length + 1, at: now(), kind: 'news', note: { id: '', text } }) + '\n');
 
 // ---- forks: a session for one job, opened from a lasting one. It starts from that session's sheet, not from its conversation.
-// How a session is started belongs to the machine: NOTES_FORK_CMD does it. It is told what to do in FORK_ACTION (open, close),
+// How a session is started belongs to the machine: NOTES_FORK_CMD does it. It is told what to do in FORK_ACTION (open, close, stay),
 // FORK_OF, FORK_N, FORK_NAME and FORK_SESSION (to open: only when claude.ai made it already), and says "session_…" on a line of its own when open, or "error: why".
 const opener = (action, vars) => new Promise((ok, no) => {
   const p = spawn(FORK_CMD, { shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, FORK_ACTION: action, ...vars } });
@@ -233,7 +249,7 @@ const opener = (action, vars) => new Promise((ok, no) => {
   // not the end of the output: what it starts may keep that open
   p.stdout.on('data', (c) => { out += c; const m = out.match(/^(session_\w+)\s*$/m), e = out.match(/^error: (.+)$/m); if (e) end(no, new Error(e[1].trim())); else if (m && action === 'open') end(ok, m[1]); });
   p.on('error', (e) => end(no, e));
-  p.on('exit', (code) => setTimeout(() => (action === 'close' && !code ? end(ok) : end(no, new Error('it did not start (code ' + code + ')'))), 300));
+  p.on('exit', (code) => setTimeout(() => (action !== 'open' && !code ? end(ok) : end(no, new Error('it did not start (code ' + code + ')'))), 300));
 });
 const dropMember = (sid) => { for (const g of groups) g.sessions = g.sessions.filter((s) => s.id !== sid); groups = groups.filter((g) => g.sessions.length > 1 && g.sessions.some((s) => s.id === g.master)); saveGroups(); };
 // every note sent to a session, wherever it was written: change(note) and save
@@ -297,6 +313,13 @@ async function adopt(res, of, b) {
   else try { await opener('open', { FORK_OF: of, FORK_N: String(n), FORK_NAME: fork.name, FORK_SESSION: fork.id }); } catch (e) { fork.failed = e.message; }
   if (fork.failed) console.log(now(), 'fork not started:', fork.failed);
   saveGroups();
+}
+// it turned into lasting work: from now on a session like the others, in the same place, with the same conversation
+async function stayFork(sid) {
+  const s = member(sid);
+  if (s.opening) throw new Error('it is still opening');
+  await opener('stay', { FORK_OF: s.fork.of, FORK_N: String(s.fork.n), FORK_NAME: s.name, FORK_SESSION: sid });
+  delete s.fork; delete s.failed; saveGroups();
 }
 async function closeFork(sid) {
   const s = member(sid);
@@ -363,7 +386,9 @@ async function groupRoutes(req, res, id) {
     const at = groups.findIndex((g) => g.id === id);
     if (at < 0 && id !== 'new') return send(res, 404, { error: 'no such group' });
     if (groups.some((g, i) => i !== at && g.sessions.some((s) => sessions.some((x) => x.id === s.id)))) return send(res, 409, { error: 'a session is already in another group' });
-    const g = { id: at < 0 ? newId() : id, master: b.master, sessions };
+    const parts = Array.isArray(b.parts) ? b.parts.slice(0, 20).map((p) => ({ id: groups[at]?.parts?.find((x) => x.id === p?.id)?.id || newId(), name: clean(p?.name).slice(0, 80), sessions: (Array.isArray(p?.sessions) ? p.sessions : []).filter((x) => sessions.some((s) => s.id === x)) })) : groups[at]?.parts;
+    if (parts?.some((p) => !p.name) || new Set(parts?.flatMap((p) => p.sessions)).size !== (parts?.flatMap((p) => p.sessions).length || 0)) return send(res, 400, { error: 'a part has a name, and a session is in one part only' });
+    const g = { id: at < 0 ? newId() : id, master: b.master, sessions, ...(parts?.length ? { parts } : {}) };
     if (at < 0) groups.push(g); else groups[at] = g;
     saveGroups();
     return send(res, 200, withOnline(g));

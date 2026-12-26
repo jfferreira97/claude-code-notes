@@ -125,6 +125,29 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, opened }) => {
   await new Promise((r) => setTimeout(r, 1500)); await raw(`/s/${own}/forks`, 'DELETE');
   ok(!(await sessions()).some((x) => x.id === own), 'and closes like any other');
 
+  // one that turned into lasting work: a session like the others, with a sheet of its own
+  const stays = 'session_e2eStays', first = '# Watches the payments; now on refunds', parent = (await as(A)('/sheet')).text;
+  await as(A)('/forks', 'POST', { adopt: stays, name: 'Payments' }); await until(() => opened().some((o) => o.endsWith(stays))); await new Promise((r) => setTimeout(r, 1500));
+  const place = (await sessions()).map((y) => y.id).join();
+  await as(stays)('/sheet', 'PUT', { text: first, stay: true });
+  const mine = await as(stays)('/sheet'), it = (await sessions()).find((y) => y.id === stays);
+  ok(opened().includes(`stay|${A}|1|Payments|${stays}`) && it && !it.fork && (await sessions()).map((y) => y.id).join() === place, 'a fork that stays is a session like the others, in the same place');
+  ok(mine.of === stays && mine.text.trim() === first && (await as(A)('/sheet')).text === parent, 'with its own sheet, and that of the session it came from as it was');
+  await as(stays)('/sheet', 'PUT', { text: first + ' and cards' }); ok(/cards/.test((await as(stays)('/sheet')).text), 'which it replaces like any session');
+  await as(stays)('/inbox'); ok((await raw(`/s/${stays}/compact`, 'POST')).status === 200 && (await raw(`/s/${stays}/forks`, 'DELETE')).status === 400 && (await sessions()).some((y) => y.id === stays), 'it can be compacted, and is not closed like a fork');
+
+  // a part of the group: sessions that share a main sheet
+  const [now] = await json(raw('/groups')), put = (b) => raw('/groups/' + now.id, 'PUT', { master: SID, sessions: now.sessions.map(({ id, name }) => ({ id, name })), ...b });
+  ok((await put({ parts: [{ name: 'Shop floor', sessions: [A, stays] }, { name: 'Other', sessions: [A] }] })).status === 400, 'a session is in one part only');
+  const made = await json(put({ parts: [{ name: 'Shop floor', sessions: [A, stays] }] }));
+  ok(made.parts[0].name === 'Shop floor' && (await json(put({}))).parts[0].id === made.parts[0].id, 'a part is made, and editing the group without a word about it keeps it');
+  await as(stays)('/sheet', 'PUT', { text: 'Both: never lose an order.', shared: true });
+  ok((await as(A)('/sheet')).shared.text.trim() === 'Both: never lose an order.' && (await as(A)('/sheet')).text === parent && !(await as(B)('/sheet')).shared, 'its sessions read one main sheet, beside their own, and the others do not');
+  ok((await as(A)('/events?after=0')).events.at(-1).note.text.includes('main sheet of "Shop floor"'), 'and hear when it changes');
+  ok((await raw(`/s/${B}/sheet`, 'PUT', { text: 'x', shared: true })).status === 409 && (await raw(`/s/${A}/sheet`, 'PUT', { text: 'x'.repeat(4001), shared: true })).status === 400, 'only they write it, and not too long');
+  await raw('/groups/' + now.id, 'PUT', { master: SID, sessions: now.sessions.filter((y) => y.id !== stays).map(({ id, name }) => ({ id, name })) });
+  ok((await json(raw('/groups')))[0].parts[0].sessions.join() === A && (await sessions()).length === 3, 'a session that leaves the group leaves the part');
+
   // one that does not open says so in the note
   require('fs').writeFileSync(opened.file + '.fail', '');
   const bad = await as(A)('/notes', 'POST', { text: 'another job', by: 'person' });

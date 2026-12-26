@@ -414,14 +414,15 @@ const SHEET_TOOL: Parameters<EngineInterface['tool']['register']>[0] = {
   name: 'sheet',
   description:
     'The sheet of this session: its memory, on one page, kept outside the conversation. A new conversation, a compacted one and every fork of this session start from it, so it must be true ' +
-    'and enough to go on with the work. action "read"; "write" (text: the WHOLE sheet, in place of the old one); "add" (text: one line; the only one a fork may use, on the sheet of the session it came from). ' +
+    'and enough to go on with the work. action "read"; "write" (text: the WHOLE sheet, in place of the old one); "add" (text: one line; the only one a fork may use, on the sheet of the session it came from); "stay" (text: its first whole sheet), only for a fork, and only when the person says that it is to stay: it becomes a lasting session with a sheet of its own. ' +
+    '"shared" (text: the WHOLE main sheet, at most 4000 characters): some sessions share one, with only what is common to all of them. Nobody else keeps it: when something in it changes, read it, change that and write it back. ' +
     'It is brought up to date by itself when a stretch of work is over and before a /clear, so do not stop your work for it: write it only when the person asks, or when the plugin does. In the person\'s language, in this order: a first line with what this session looks after and what it is ' +
     'on now (the other sessions see only that line); what the person wants, in their words; what is decided (and what you decided without the person that they have not agreed with yet, marked as not confirmed); where the work stands, with paths to files instead of copies of them; what comes next. Replace what changed and take out what is ' +
     'over: never a diary. At most 8000 characters, no secrets.',
   isDeferred: false,
   inputSchema: {
     type: 'object',
-    properties: { action: { type: 'string', enum: ['read', 'write', 'add'] }, text: { type: 'string' } },
+    properties: { action: { type: 'string', enum: ['read', 'write', 'add', 'stay', 'shared'] }, text: { type: 'string' } },
     required: ['action'],
     additionalProperties: false,
   },
@@ -602,9 +603,9 @@ export const register: Register = on => {
     const text = String(a.text ?? '').trim()
     try {
       if (a.action !== 'read' && !text) return { deny: 'text is required' }
-      const s = (a.action === 'write' ? await api($, '/sheet', 'PUT', { text }) : a.action === 'add' ? await api($, '/sheet', 'POST', { text }) : await sheet($)) as Sheet
-      if (a.action === 'write') await mark($, t => ({ ...t, kept: Date.now() }))
-      return { result: a.action === 'read' ? (s.at ? `Written ${s.at}:\n\n${s.text}` : '(no sheet yet)') : `saved (${s.text.length} characters)` }
+      const s = (a.action === 'write' ? await api($, '/sheet', 'PUT', { text }) : a.action === 'stay' || a.action === 'shared' ? await api($, '/sheet', 'PUT', { text, [a.action]: true }) : a.action === 'add' ? await api($, '/sheet', 'POST', { text }) : await sheet($)) as Sheet
+      if (a.action === 'write' || a.action === 'stay') await mark($, t => ({ ...t, kept: Date.now() }))
+      return { result: a.action === 'read' ? (s.at ? `Written ${s.at}:\n\n${s.text}` : '(no sheet yet)') + (s.shared ? `\n\n---- the main sheet of "${s.shared.name}", ${s.shared.at ? `written ${s.shared.at}:\n\n${s.shared.text}` : 'not written yet'}` : '') : `saved (${(a.action === 'shared' ? s.shared?.text ?? '' : s.text).length} characters)` }
     } catch (err) {
       return { deny: String((err as Error).message) }
     }
@@ -615,7 +616,8 @@ export const register: Register = on => {
     const r = await next(e)
     try {
       const me = await sessionId($), s = await sheet($), g = await group($), fork = g?.sessions.find(x => x.id === me)?.fork
-      if (!s.at && !fork) return r
+      if (!s.at && !fork && !s.shared?.at) return r
+      const mates = g?.parts?.find(p => p.sessions.includes(s.of))?.sessions.filter(x => x !== me).map(x => `"${g.sessions.find(y => y.id === x)?.name}"`)
       const others = await Promise.all((g?.sessions ?? []).filter(x => x.id !== me && x.id !== s.of && !x.fork && !x.opening).map(async x => {
         const o = (await server($, `/s/${x.id}/sheet`).catch(() => undefined)) as Sheet | undefined
         const first = o?.text.split('\n').map(l => l.replace(/^#+\s*/, '').trim()).find(Boolean)
@@ -629,6 +631,7 @@ export const register: Register = on => {
             'The person can close the fork at any time after that: leave nothing running that depends on it, and nothing worth keeping only in this conversation.\n\n'
           : 'The sheet of this session: its memory, which outlives the conversation. Trust it over a summary, and check it against the files before relying on a detail. It is brought up to date by itself once the work stops.\n\n') +
         (s.at ? `Written ${s.at.slice(0, 16).replace('T', ' ')} UTC:\n\n${s.text.trim()}` : `("${s.name}" has no sheet yet: read the project's own files.)`) +
+        (s.shared?.at ? `\n\nThe main sheet of "${s.shared.name}", which this session shares with ${mates?.join(', ') || 'others'}: what holds for all of them. Written ${s.shared.at.slice(0, 16).replace('T', ' ')} UTC:\n\n${s.shared.text.trim()}` : '') +
         (others.some(Boolean) ? '\n\nWhat the other sessions of the group are on:\n' + others.filter(Boolean).join('\n') : '')
       return { ...r, blocks: [...r.blocks, { name: 'sessionSheet', text }] }
     } catch { return r }
