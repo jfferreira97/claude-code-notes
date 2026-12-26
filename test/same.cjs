@@ -33,6 +33,7 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, SERVER }) => {
 
   const ext = await ctx.newPage(), app = await ctx.newPage(), errs = []; for (const [n, p] of [['extension', ext], ['app', app]]) p.on('pageerror', (e) => errs.push(n + ': ' + e.message));
   const sw = ctx.serviceWorkers()[0]; await sw.evaluate(() => chrome.storage.local.set({ mode: 'left' }));
+  await app.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined })); // as on a phone, over plain http
   const load = async () => {
     await ext.setViewportSize({ width: 1240, height: 1500 }); await ext.goto('https://claude.ai/code/' + SID); await ext.addStyleTag({ content: '.dframe-sidebar{width:372px !important}' }); await ext.evaluate((x) => { sessions = x; render(); }, sessions);
     await app.setViewportSize({ width: 372, height: 1500 }); await app.emulateMedia({ colorScheme: 'dark' }); await app.goto(SERVER + '/code/' + SID);
@@ -89,6 +90,13 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, SERVER }) => {
   await act('a finished one: reply', async () => { const n = await add(SID, 'do it', { by: 'person', to: B }); await state(n, B, 'done', { text: 'done' }); return n; }, async (p, l) => { await l.locator('.more').click(); await p.keyboard.type('once more'); await p.keyboard.press('Enter'); }, (n) => n?.sent.thread.at(-1).text === 'once more');
   await act('edit', own, async (p, l) => { await l.locator('.txt').dblclick(); await p.keyboard.press('End'); await p.keyboard.type(', longer'); await p.keyboard.press('Enter'); }, (n) => n?.text === 'a plain one, longer');
   await act('send to a session', own, async (p, l) => { await l.locator('.acts .go').click(); await p.locator(`.menu [data-to="${B}"]`).click(); }, (n) => n?.sent?.to === B);
+  for (const [what, p] of [['extension', ext], ['app', app]]) {
+    const n = await own(), id = li(p, n).locator('.nid'), box = p.locator('#claude-code-notes .add textarea'); await id.waitFor(); await id.click();
+    const said = await until(() => id.evaluate((x) => x.classList.contains('ok')), 1000); if (shots) await li(p, n).screenshot({ path: path.join(shots, `copied-${what}.png`) });
+    const hand = await id.evaluate((x) => getComputedStyle(x).cursor);
+    await box.click(); await p.keyboard.press('Control+V'); const got = await box.inputValue(); await p.keyboard.press('Control+A'); await p.keyboard.press('Delete'); await box.blur();
+    ok(said && hand === 'pointer' && got === '#' + n.id, `a click on the number of a note copies it, and says so (${what}): ${got}, ${hand}`); await as(SID)(`/notes/${n.id}?by=person`, 'DELETE');
+  }
   await act('close', own, async (p, l) => { await l.locator('.acts .x').click(); const y = l.locator('.yes'); if (await y.count()) await y.click(); }, (n) => !n);
   for (const p of [ext, app]) { await p.locator('#claude-code-notes .add textarea').click(); await p.keyboard.type('a new one'); await p.keyboard.press('Enter'); await nap(500); }
   await until(async () => (await all()).filter((n) => n.text === 'a new one').length === 2); const made = (await all()).filter((n) => n.text === 'a new one').map(bare); ok(made.length === 2 && made[0] === made[1], 'write a new one');

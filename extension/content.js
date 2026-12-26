@@ -55,7 +55,7 @@
     li:not(.full) .txt:not([contenteditable]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
     .txt[contenteditable]{cursor:text;outline:1px solid var(--accent);outline-offset:4px;border-radius:4px;padding-right:0}
     .meta{display:flex;gap:0 6px;font-size:11px;line-height:16px;color:var(--ph);margin-top:2px;white-space:nowrap;flex-wrap:wrap}
-    .meta .nid{font-family:var(--mono);cursor:text;user-select:all;-webkit-user-select:all}.nid.ok{color:var(--good)}
+    .meta .nid{font-family:var(--mono);cursor:pointer;user-select:all;-webkit-user-select:all}.nid:hover{color:var(--fg);text-decoration:underline}.meta .nid.ok{color:var(--good);text-decoration:none}.nid.ok::after{content:' ✓'}
     .to-s:hover{text-decoration:underline}.lnk{color:var(--fg2);font-size:12px}.lnk:hover{color:var(--fg);text-decoration:underline}.exp[hidden]{display:none}
     .acts{position:absolute;top:4px;right:4px;display:flex;opacity:.55}li:hover .acts,li:focus-within .acts{opacity:1}
     .ask{position:absolute;top:4px;right:4px;display:flex;gap:2px;align-items:center;font-size:12px;background:var(--surface);border-radius:8px;padding-left:8px}
@@ -188,6 +188,12 @@
     const path = e.composedPath(); if (t && !path.includes(t) && !path.includes(root.querySelector('.head'))) finishEdit(true);
   }, true);
 
+  const copy = async (text) => {
+    try { await navigator.clipboard.writeText(text); return true; } catch {} // refused, or not there at all: the phone page comes over plain http
+    const t = document.createElement('textarea'); t.value = text; t.readOnly = true; // read only: no keyboard comes up on a phone
+    t.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px'; document.body.append(t);
+    try { t.focus({ preventScroll: true }); t.setSelectionRange(0, text.length); return document.execCommand('copy'); } catch { return false; } finally { t.remove(); }
+  };
   const when = (iso) => { const d = new Date(iso); return d.toLocaleDateString(ccnWords.locale, { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString(ccnWords.locale, { hour: '2-digit', minute: '2-digit' }); };
   const place = (el) => {
     if (el.classList.contains('dock')) { el.style.maxHeight = `min(${dockH}px, 60vh)`; return; }
@@ -440,10 +446,10 @@
         ref.onmouseleave = () => { li.parentNode?.classList.remove('dim'); li.classList.remove('asks'); it.classList.remove('lit'); };
       }
       const nid = li.querySelector('.nid');
-      if (nid) nid.onclick = (e) => {
+      if (nid) nid.onclick = async (e) => {
         e.stopPropagation();
-        document.getSelection().selectAllChildren(nid);   // selected too, so Ctrl+C works even where the clipboard API is refused
-        navigator.clipboard?.writeText('#' + id).then(() => { nid.classList.add('ok'); setTimeout(() => nid.classList.remove('ok'), 700); }).catch(() => {});
+        if (!await copy('#' + id)) return document.getSelection().selectAllChildren(nid);   // refused: selected, so that Ctrl+C does it
+        document.getSelection().removeAllRanges(); nid.classList.add('ok'); setTimeout(() => nid.classList.remove('ok'), 1200);
       };
       txt.ondblclick = () => {
         if (editing) return;

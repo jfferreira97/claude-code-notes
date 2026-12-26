@@ -79,6 +79,7 @@
     ${window.isSecureContext && (window.SpeechRecognition || window.webkitSpeechRecognition) ? '' : '.mic,.lang{display:none !important}' /* the keyboard has a microphone of its own */}
     .ib{position:relative}.ib::after{content:"";position:absolute;inset:-7px -1px}.head{height:40px}
     li[data-id^="ask-"] :is(.nid,.acts .go){display:none} /* asked in the conversation: it can be answered or closed, not sent on */
+    .nid{position:relative}.nid::before{content:"";position:absolute;inset:-5px -8px -8px}
     li{touch-action:pan-y;-webkit-touch-callout:none;-webkit-user-select:none}
     .txt[contenteditable],.sent .say,.pt .q,.nid,textarea{-webkit-user-select:text}`;
   const dress = () => {
