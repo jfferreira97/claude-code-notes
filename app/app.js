@@ -46,7 +46,7 @@
     clearTimeout(late); late = setTimeout(() => { if (!document.hidden) { unopened.hidden = false; unopened.dataset.sid = sid; late = setTimeout(() => { unopened.hidden = true; }, 8000); } }, 4000);
     location.href = 'claude://code/' + sid;
   }
-  document.addEventListener('visibilitychange', () => { clearTimeout(late); unopened.hidden = true; if (!document.hidden) others(); });
+  document.addEventListener('visibilitychange', () => { clearTimeout(late); unopened.hidden = true; if (!document.hidden) others(); else dispatchEvent(new Event('pagehide')); }); // a phone may end a page it has put away, without a word
   unopened.querySelector('button').onclick = () => { unopened.hidden = true; window.open(web(unopened.dataset.sid), '_blank', 'noopener'); };
   list.addEventListener('click', (e) => {
     if (e.target.closest('[data-again]')) return location.reload();
@@ -79,7 +79,9 @@
     ${window.isSecureContext && (window.SpeechRecognition || window.webkitSpeechRecognition) ? '' : '.mic,.lang{display:none !important}' /* the keyboard has a microphone of its own */}
     .ib{position:relative}.ib::after{content:"";position:absolute;inset:-7px -1px}.head{height:40px}
     li[data-id^="ask-"] :is(.nid,.acts .go){display:none} /* asked in the conversation: it can be answered or closed, not sent on */
-    .nid{position:relative}.nid::before{content:"";position:absolute;inset:-5px -8px -8px}
+    /* the same look, with more room around it for a finger */
+    .nid,.bs button,.lnk,.to-s,.ask button,.undo button{position:relative}:is(.nid,.bs button,.lnk,.to-s,.ask button,.undo button)::before{content:"";position:absolute;inset:-5px -8px -8px}
+    .bs button::before{inset:-6px -3px}.lnk::before{inset:-7px}.ask button::before{inset:-8px -1px}.undo button::before{inset:-6px -4px}
     li{touch-action:pan-y;-webkit-touch-callout:none;-webkit-user-select:none}
     .txt[contenteditable],.sent .say,.pt .q,.nid,textarea{-webkit-user-select:text}`;
   const dress = () => {

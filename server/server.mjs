@@ -155,7 +155,7 @@ function statusOf(sid) {
   const end = Math.max(ended?.at || 0, ...mine.map(at));
   if (state === 'idle' && end > (read.seen[sid] || read.from)) {
     const note = mine.filter((n) => at(n) && (ended?.from && end === ended.at ? at(n) >= ended.from : end - at(n) < 120_000)).sort((a, b) => at(b) - at(a))[0];
-    out.done = { at: end, text: note ? job(note) : ended?.said, not: (note?.sent.state === 'notdone' && !note.sent.cancel) || undefined, cancelled: !!note?.sent.cancel || undefined };
+    out.done = { at: end, text: note ? job(note) : ended?.said, note: note?.id, not: (note?.sent.state === 'notdone' && !note.sent.cancel) || undefined, cancelled: !!note?.sent.cancel || undefined };
   }
   return out;
 }

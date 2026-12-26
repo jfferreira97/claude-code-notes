@@ -52,9 +52,13 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 
 **Calling it off** is a word with the session, not a click that makes it vanish. Close a teal note, or press *Cancel…*, and say why if you want: from then on it does not happen. The session answers what you give up by it, and the note turns grey. When it costs more than you may have seen, it asks you first, with buttons to cancel it anyway or keep it; a note that waited for this one is not started, and says so.
 
+The amber number in the heading says how many of them wait for you. Open a session that has something for you, and the note that says so comes into view and lights up for a moment. A click on a note's number copies it, and an address in a note is a link.
+
 A note shows the last answer; the ones before it are behind *Show 3 earlier*. A session cannot write more than 450 characters in a note.
 
 **Slide a note:** hold it with the mouse and drag it to the right to send it, or to the left to close it. It lights up when you can let go; Escape puts it back, and a closed note has an Undo for a few seconds. The buttons do the same. A double click edits the text. Drag a note up or down to give it another place in the list: from then on the order is yours, on every device.
+
+**Nothing you write is lost.** What is half written stays with its session, also when you look at another one or the page is loaded again. A note that could not be saved goes back into the box.
 
 **No note is left without an answer.** If a session stops while a note still says *working on it*, it is asked once, 5 minutes later, to answer in it (after an hour, if it has work of its own running in the background). If it still says nothing, an hour later the note turns into a question for you.
 
@@ -136,6 +140,6 @@ node test/e2e.cjs        # needs playwright and a Chrome that loads unpacked ext
 
 `test/words.cjs` fails when a word on the page, a row of the table of colours above or a state the mod knows is not in step with `extension/words.js`, the one list of them. `test/later.cjs` runs the mod with a stand-in for the engine (it needs `typescript`): what a session may plan, and what it is told when the time comes or when you call it off.
 
-The real extension, on a stand-in page with claude.ai's own structure, against the real server on a spare port. `test/same.cjs` opens the extension and the phone page side by side and fails when a note, a line, a button or what an action does is not the same in both.
+The real extension, on a stand-in page with claude.ai's own structure, against the real server on a spare port. `test/comfort.cjs` takes the server away while something is being written, and looks at what is left. `test/same.cjs` opens the extension and the phone page side by side and fails when a note, a line, a button or what an action does is not the same in both.
 
 MIT

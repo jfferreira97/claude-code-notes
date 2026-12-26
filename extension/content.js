@@ -35,6 +35,7 @@
     .head{cursor:grab}.dock .head{padding-left:10px}
     .head .t{flex:1;min-width:0;display:flex;align-items:center;gap:6px;font-size:12px;font-variation-settings:var(--strong);font-weight:500;color:var(--fg2)}
     .head .t b{font-weight:inherit;color:var(--ph)}.head .t.fold{cursor:pointer;flex:0 1 auto}.head .t.fold:hover{color:var(--fg)}
+    .you{font-style:normal;padding:0 6px;border-radius:999px;font-size:11px;line-height:16px;font-weight:500;font-variation-settings:var(--strong);color:var(--warn);background:color-mix(in srgb,var(--warn) 20%,transparent)}
     .head .t svg{transition:transform .14s ease}.shut .head .t svg{transform:rotate(-90deg)}
     @media (prefers-reduced-motion:reduce){.head .t svg{transition:none}}
     .ib{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;color:var(--fg2)}.ib:hover,.ib.on{background:var(--hover);color:var(--fg)}
@@ -62,13 +63,16 @@
     .ask button,.undo button{padding:3px 8px;border-radius:6px;font-weight:500;font-variation-settings:var(--strong)}.ask button:hover,.undo button:hover{background:var(--hover)}.ask .yes{color:var(--bad)}
     .sent{margin-top:6px;font-size:12.5px;line-height:17px}
     ${ccnWords.css}
-    
+    a{color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:2px;cursor:pointer}a:hover{color:var(--accent)}
+    li.here{animation:here 2.4s ease-out}@keyframes here{0%,55%{background:color-mix(in srgb,var(--c) 22%,var(--surface));box-shadow:0 0 0 1.5px var(--c)}}
     .lead{color:var(--fg);font-weight:500;font-variation-settings:var(--strong)}.rest{display:block;margin-top:2px;color:var(--fg2)}.st.s2{display:block;margin-top:6px;font-size:12px;line-height:17px;font-weight:500;font-variation-settings:var(--strong);color:var(--c)}
     .pts{display:grid;gap:12px;margin-top:8px;font-size:12.5px;line-height:17px;cursor:default}.pts.many .pt{padding-left:16px;position:relative}.pt .no{position:absolute;left:0;top:0;color:var(--c);font-weight:500;font-variation-settings:var(--strong)}.pt .q{overflow-wrap:anywhere;user-select:text}.pt .q.old .lead{color:var(--fg2);font-weight:400}
     /* the buttons and the person's own words share a line where there is room */
     .bs{display:flex;flex-wrap:wrap;gap:6px}.pt .q + .bs{margin-top:6px}.bs button{max-width:100%;padding:5px 11px;border-radius:8px;line-height:17px;font-weight:500;font-variation-settings:var(--strong);overflow-wrap:anywhere;background:color-mix(in srgb,var(--fg) 8%,transparent);transition:background .12s}.bs button:hover{background:color-mix(in srgb,var(--fg) 15%,transparent)}
     .bs .main{color:var(--c);background:color-mix(in srgb,var(--c) 18%,transparent)}.bs .main:hover{background:color-mix(in srgb,var(--c) 30%,transparent)}
     .pt:not(.typed) .go,.pt.typed [data-say]{display:none}.bs .go{align-self:end}
+    /* an answer on its way: the one that was chosen stays, nothing can be pressed twice */
+    .pt.sending{pointer-events:none}.pt.sending .bs>*,.pt.sending .chg{opacity:.35}.pt.sending .bs>.picked{opacity:1}textarea:disabled{opacity:.5}
     .bs .field{flex:1 1 130px;min-width:0;border-radius:8px;margin:0}.bs textarea{padding:4px 9px;line-height:17px}
     .pt .a{color:var(--good);font-weight:500;font-variation-settings:var(--strong);overflow-wrap:anywhere}.pt .a.me{color:var(--fg)}.pt .a + .chg{margin-left:8px}
     .sent .st{font-size:12px;font-weight:500;font-variation-settings:var(--strong);color:var(--c)}
@@ -147,13 +151,37 @@
     if (changed) lastHtml = '';
     return { is, changed };
   }
-  const replies = new Map(), replying = new Set(), full = new Set(), older = new Set(); // typed under a note; notes opened for a reply; long notes shown whole; notes that show what was said before
+  const replying = new Set(), full = new Set(), older = new Set(); // notes opened for a reply; long notes shown whole; notes that show what was said before
   let pos = { right: 18, top: 70 }, busy = false, asking = null;
-  // what is being typed in "Add a note…": kept across redraws (the card redraws every few seconds, which used to wipe it)
-  let draft = '', draftH = 0, draftSel = null, typing = false, lastHtml = '';
+  // What is typed and not sent yet belongs to its session, and outlives a redraw, a look at another session and a reload: a new note,
+  // the new ones on their way to the server, and by note what is typed under it (a reply, an answer to a point, why it is cancelled).
+  const bags = new Map(), TYPED = 'typed.', PARTS = ['replies', 'saying', 'reasons'];
+  function bagOf(sid) {
+    let b = bags.get(sid); if (b) return b;
+    b = { sid, draft: '', going: [], replies: new Map(), saying: new Map(), reasons: new Map() }; bags.set(sid, b);
+    if (sid) chrome.storage.local.get([TYPED + sid], (v) => {
+      const was = v[TYPED + sid]; if (!was) return;
+      if (!b.draft) b.draft = was.draft || ''; for (const k of PARTS) for (const [id, text] of was[k] || []) if (!b[k].has(id)) b[k].set(id, text);
+      if (bag === b) { lastHtml = ''; draw(); fill(); }
+    });
+    return b;
+  }
+  function keep(b) {
+    const out = { draft: [...b.going, b.draft].filter((t) => t.trim()).join('\n') }; for (const k of PARTS) out[k] = [...b[k]].filter(([, t]) => t.trim());
+    if (out.draft || PARTS.some((k) => out[k].length)) chrome.storage.local.set({ [TYPED + b.sid]: out }); else chrome.storage.local.remove(TYPED + b.sid);
+  }
+  let bag = bagOf(null), draftH = 0, draftSel = null, typing = false, lastHtml = '', partly = false;
+  const fill = () => { const box = root.querySelector('.add textarea'); if (box && box.value !== bag.draft) { box.value = bag.draft; box.dispatchEvent(new Event('fit')); } };
+  const sending = new Map(); // note id + ':' + point -> the answer on its way
   const MAX = 4000;
   const UNDO_MS = 6000;
-  const closing = new Map(); // id -> { note, timer }: closed on the page, not yet on the server
+  const closing = new Map(); // id -> { note, timer, sid }: closed on the page, not yet on the server
+  // leaving the page or the session: what was closed is closed now, there is no Undo to wait for any more
+  function closeNow() {
+    for (const [id, c] of closing) { clearTimeout(c.timer); call(`/s/${c.sid}/notes/${id}?by=person`, 'DELETE'); }
+    notes = notes.filter((n) => !closing.has(n.id)); closing.clear();
+  }
+  addEventListener('pagehide', () => { if (editing) finishEdit?.(true); closeNow(); });
   // what waits for the person first, then what they have to read, then what is under way, then their own list
   // once the person has moved one, the order is theirs: a note that came later stands after the one it would have followed
   const shown = () => {
@@ -162,18 +190,17 @@
     return out.length ? out : own;
   };
   // dictation (Chrome's Web Speech API): words go into "Add a note…"; language toggles PT / EN
-  let rec = null, recBase = '', micLang = 'pt-PT', finishEdit = null;
+  let rec = null, recBase = '', micLang = 'pt-PT', finishEdit = null, unsaved = null;
   chrome.storage.local.get(['pos', 'open', 'draftH', 'micLang', 'mode', 'dockH', 'railW'], (v) => { if (v.railW) railW = v.railW; if (['left', 'right', 'float'].includes(v.mode)) mode = v.mode; if (v.dockH) dockH = v.dockH; if (v.pos) pos = v.pos; if (v.open === false) open = false; if (v.draftH) draftH = v.draftH; if (v.micLang) micLang = v.micLang; draw(); });
   function mic() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { err = T('Dictation needs Chrome speech recognition'); lastHtml = ''; draw(); return; }
     if (rec) { rec.stop(); return; }
     rec = new SR(); rec.lang = micLang; rec.continuous = true; rec.interimResults = true;
-    recBase = draft.trim() ? draft.replace(/\s*$/, ' ') : '';
+    const my = bag; recBase = my.draft.trim() ? my.draft.replace(/\s*$/, ' ') : ''; // it goes on writing where it was started
     rec.onresult = (e) => {
       let said = ''; for (const r of e.results) said += r[0].transcript;
-      draft = (recBase + said.trim()).slice(0, MAX);
-      const ta = root.querySelector('.add textarea'); if (ta) { ta.value = draft; ta.dispatchEvent(new Event('fit')); }
+      my.draft = (recBase + said.trim()).slice(0, MAX); keep(my); fill();
     };
     rec.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') err = T('Microphone blocked for claude.ai (site settings)'); };
     rec.onend = () => { rec = null; lastHtml = ''; draw(); };
@@ -194,6 +221,12 @@
     t.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px'; document.body.append(t);
     try { t.focus({ preventScroll: true }); t.setSelectionRange(0, text.length); return document.execCommand('copy'); } catch { return false; } finally { t.remove(); }
   };
+  // a text with its addresses as links. Sliding a note by one does not open it: the mouse is let go elsewhere
+  const rich = (text) => String(text).split(/(https?:\/\/[^\s<>"]+)/).map((t, i) => {
+    if (!(i % 2)) return esc(t);
+    let url = t.replace(/[.,;:!?'*\]]+$/, ''); if (url.endsWith(')') && !url.includes('(')) url = url.replace(/\)+[.,;:!?]*$/, ''); // the end of the sentence is not part of it
+    return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>${esc(t.slice(url.length))}`;
+  }).join('');
   const when = (iso) => { const d = new Date(iso); return d.toLocaleDateString(ccnWords.locale, { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString(ccnWords.locale, { hour: '2-digit', minute: '2-digit' }); };
   const place = (el) => {
     if (el.classList.contains('dock')) { el.style.maxHeight = `min(${dockH}px, 60vh)`; return; }
@@ -221,20 +254,20 @@
   // the last note of a fork, done: closing it closes the fork (the server does it)
   const endsFork = (n) => n.sent?.state === 'done' && ccn.forks && !!ccn.groupOf(n.sent.to)?.sessions.find((s) => s.id === n.sent.to)?.fork && notes.filter((x) => x.sent?.to === n.sent.to).length === 1;
   function sentHtml(n) {
-    const s = n.sent, me = s.to === sid, ask = (s.state === 'question' && !n.points) || replying.has(n.id);
+    const s = n.sent, me = s.to === sid, ask = (s.state === 'question' && !n.points) || replying.has(n.id) || !!bag.replies.get(n.id)?.trim();
     const fork = ccn.groupOf(s.to)?.sessions.find((x) => x.id === s.to)?.fork; // a fork is called after its note: saying it again helps nobody
     const name = esc(fork ? T('fork of {0}', ccn.nameOf(fork.of)) : ccn.groupOf(s.to) ? ccn.nameOf(s.to) : s.name || ccn.nameOf(s.to));
     const where = !me || ccn.groupOf(sid) ? (me || !ccn.groupOf(s.to) ? '→ ' + name : `<button class="to-s" data-open="${s.to}" title="${T('Open this conversation')}">→ ${name}</button>`) + ' · ' : ''; // the same words on the page of every session of the group
     // the last answer counts, with what was said after it; the ones before it are folded away
     const last = s.thread.findLastIndex((t) => t.by === 'claude'), before = Math.max(0, last), all = older.has(n.id), thread = all ? s.thread : s.thread.slice(before);
-    const line = (head, text, more = 'chk') => (text ? `<div class="say ${more}"><b>${T(head)}</b> ${esc(text)}</div>` : ''), waits = s.state === 'waiting';
-    return `<div class="sent ${s.state}"><span class="st">${where}${s.held ? `<span class="ref" title="${T('Shows the note it waits for')}">${esc(stateOf(n))}</span>` : esc(stateOf(n))}</span>${line('What for:', n.why, 'why')}${before ? `<div><button class="old lnk">${all ? T('Hide earlier') : T('Show {0} earlier', before)}</button></div>` : ''}${thread.map((t) => t.points && n.points ? pointsHtml(n) : `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? esc(ccnWords.said(t.text)) : t.cancel ? T('you: cancel it') + (t.text ? '. ' + esc(t.text) : '') : T('you: ') + esc(t.text)}</div>${line('Decided:', t.decided, 'dec')}${line('Checked:', t.checked)}`).join('')}${waits && plans.has(n.id) ? line('Plan:', n.plan) : ''}${waits && asking === n.id ? cancelHtml(n) : ask
+    const line = (head, text, more = 'chk') => (text ? `<div class="say ${more}"><b>${T(head)}</b> ${rich(text)}</div>` : ''), waits = s.state === 'waiting';
+    return `<div class="sent ${s.state}"><span class="st">${where}${s.held ? `<span class="ref" title="${T('Shows the note it waits for')}">${esc(stateOf(n))}</span>` : esc(stateOf(n))}</span>${line('What for:', n.why, 'why')}${before ? `<div><button class="old lnk">${all ? T('Hide earlier') : T('Show {0} earlier', before)}</button></div>` : ''}${thread.map((t) => t.points && n.points ? pointsHtml(n) : `<div class="say${t.by === 'claude' ? '' : ' me'}">${t.by === 'claude' ? rich(ccnWords.said(t.text)) : t.cancel ? T('you: cancel it') + (t.text ? '. ' + rich(t.text) : '') : T('you: ') + rich(t.text)}</div>${line('Decided:', t.decided, 'dec')}${line('Checked:', t.checked)}`).join('')}${waits && plans.has(n.id) ? line('Plan:', n.plan) : ''}${waits && asking === n.id ? cancelHtml(n) : ask
       ? `<div class="field"><textarea class="reply" rows="1" maxlength="4000" placeholder="${T('Answer, Enter sends')}"></textarea></div>`
       : ['done', 'notdone', 'waiting'].includes(s.state) ? `<div class="lnks"><button class="more lnk">${T('Reply')}</button>${waits ? `<button class="off1 lnk">${T('Cancel…')}</button>` : ''}${waits && n.plan ? `<button class="plan lnk">${T(plans.has(n.id) ? 'Hide the plan' : 'Show the plan')}</button>` : ''}</div>` : ''}</div>`;
   }
   // Calling off what waits for its time: what it was for is in the note above, and what falls with it is said here. The reason goes to
   // the session, which answers what is given up.
-  const plans = new Set(), reasons = new Map(); // the plans that are open; note id -> the reason being typed
+  const plans = new Set(); // the plans that are open
   function cancelHtml(n) {
     const falls = notes.filter((x) => x.sent?.after === n.id && ['sent', 'received'].includes(x.sent.state));
     return `<div class="callo"><div class="lead">${T('Cancel what was set for {0}?', esc(soon(n.sent.until)))}</div><div class="rest">${T('The session says what is given up, and asks you first if it matters.')}${falls.map((x) => `<br>${T('Not started either: {0}', esc('#' + x.id + ' ' + x.text.split('\n')[0].slice(0, 60)))}`).join('')}</div>
@@ -242,15 +275,14 @@
   }
   // what waits for a word of the person: one thing or several, each with the buttons the session found fitting, and always room for
   // their own words. An answered one folds to a line, so what is left stands out.
-  const saying = new Map(); // note id + ':' + point -> what is being typed there
   // the first line says what it is about, the rest why
-  const twoTone = (text) => { const [a, ...b] = text.split('\n'), rest = b.join('\n').trim(); return `<span class="lead">${esc(a)}</span>${rest ? `<span class="rest">${esc(rest)}</span>` : ''}`; };
+  const twoTone = (text) => { const [a, ...b] = text.split('\n'), rest = b.join('\n').trim(); return `<span class="lead">${rich(a)}</span>${rest ? `<span class="rest">${rich(rest)}</span>` : ''}`; };
   const buttonsOf = (n, p) => p.choices || (n.see ? ['Agree'] : []);
   function pointsHtml(n) {
     const open = n.see ? !n.sent : n.sent?.state === 'question', many = n.points.length > 1;
-    return `<div class="pts${many ? ' many' : ''}">${n.points.map((p, i) => { const bs = buttonsOf(n, p), a = p.answer, own = a && !bs.includes(a.text); return `<div class="pt" data-i="${i}">${many ? `<span class="no">${i + 1}</span>` : ''}${p.text ? `<div class="q${open ? '' : ' old'}">${twoTone(p.text)}</div>` : ''}${a && open && n.see && !many ? `<button class="chg lnk">${T('Change')}</button>` : a
-      ? `<div><span class="a${own && n.see ? ' me' : ''}">${own && n.see ? T('you: ') : '✓ '}${esc(n.see && !p.choices ? T(a.text) : a.text)}</span>${open ? `<button class="chg lnk">${T('Change')}</button>` : ''}</div>`
-      : open ? `<div class="bs">${bs.map((c, k) => `<button class="${k ? '' : 'main'}" data-say="${esc(c)}">${esc(p.choices ? c : T(c))}</button>`).join('')}<div class="field"><textarea class="own-t" rows="1" maxlength="4000" placeholder="${T(n.see ? 'If not, write' : bs.length ? 'Or write' : 'Your answer')}"></textarea></div><button class="main go">${T('Send')}</button></div>` : ''}</div>`; }).join('')}</div>`;
+    return `<div class="pts${many ? ' many' : ''}">${n.points.map((p, i) => { const bs = buttonsOf(n, p), a = p.answer, own = a && !bs.includes(a.text), on = sending.get(n.id + ':' + i); return `<div class="pt${on == null ? '' : ' sending'}" data-i="${i}">${many ? `<span class="no">${i + 1}</span>` : ''}${p.text ? `<div class="q${open ? '' : ' old'}">${twoTone(p.text)}</div>` : ''}${a && open && n.see && !many ? `<button class="chg lnk">${T('Change')}</button>` : a
+      ? `<div><span class="a${own && n.see ? ' me' : ''}">${own && n.see ? T('you: ') : '✓ '}${rich(n.see && !p.choices ? T(a.text) : a.text)}</span>${open ? `<button class="chg lnk">${T('Change')}</button>` : ''}</div>`
+      : open ? `<div class="bs">${bs.map((c, k) => `<button class="${k ? '' : 'main'}${on === c ? ' picked' : ''}" data-say="${esc(c)}">${esc(p.choices ? c : T(c))}</button>`).join('')}<div class="field"><textarea class="own-t" rows="1" maxlength="4000" placeholder="${T(n.see ? 'If not, write' : bs.length ? 'Or write' : 'Your answer')}"></textarea></div><button class="main go${on ? ' picked' : ''}">${T('Send')}</button></div>` : ''}</div>`; }).join('')}</div>`;
   }
   const sure = (n) => n.see && !n.sent && n.points.every((p) => p.answer);
   const seeHtml = (n) => `<span class="st s2">${ccn.groupOf(sid) ? `<button class="to-s" data-open="${n.from || sid}" title="${T('Open this conversation')}">${esc(ccn.nameOf(n.from || sid))}</button> · ` : ''}${T(sure(n) ? 'you agreed ✓' : kinds.see.says)}</span>`;
@@ -318,10 +350,10 @@
     };
     pick.onchange = say; say(); go.focus();
     go.onclick = async () => {
-      go.disabled = true; bad.hidden = true;
+      const my = bag; go.disabled = true; bad.hidden = true;
       const r = await call(`/s/${pick.value === lasting() ? sid : pick.value}/forks`, 'POST', { name: can.find((s) => s.id === pick.value).name, by: 'person', ...(note ? { note } : text ? { text } : {}) });
       if (r.error) { bad.textContent = T('Not opened: {0}', r.error); bad.hidden = false; go.disabled = false; return; }
-      if (text && !note) { draft = ''; draftSel = null; }
+      if (text && !note) { my.draft = ''; keep(my); draftSel = null; }
       closeTos(); lastHtml = ''; await ccn.refreshGroups(); refresh();
     };
   }
@@ -334,7 +366,21 @@
   }
   document.addEventListener('pointerdown', (e) => { if (tos.firstChild && !e.composedPath().some((el) => el === tos || ['go', 'where'].some((c) => el.classList?.contains(c)))) closeTos(); }, true);
   // a failed change is said on the card instead of being lost quietly
-  const tell = async (path, method, body) => { const r = await call(path, method, body); await refresh(); if (r.error) { err = T('Not sent. Notes server: {0}', r.error); lastHtml = ''; draw(); } return !r.error; };
+  const tell = async (path, method, body) => { const r = await call(path, method, body); if (!r.error || r.status) await refresh(); if (r.error) { err = T('Not sent. Notes server: {0}', r.error); lastHtml = ''; draw(); } return !r.error; };
+
+  // how many wait for the person, beside how many there are
+  const you = () => { const n = shown().filter((x) => kindOf(x) === 'question' || late(x)).length; return n ? `<i class="you" title="${T('{0} waiting for you', n)}">${n}</i>` : ''; };
+  // puts everything of the new card in place of the old, but for the note (or the box for a new one) that is being written in: taken out
+  // of the page, even for a moment, it would lose the cursor, and a phone its keyboard. False when that note is no more.
+  function around(held, html) {
+    const next = document.createElement('div'); next.innerHTML = html;
+    const same = held.matches('li') ? next.querySelector(`li[data-id="${held.dataset.id}"]`) : next.querySelector('.add'); if (!same) return false;
+    for (let a = held, b = same; a.parentNode !== wrap; a = a.parentNode, b = b.parentNode) {
+      const all = [...b.parentNode.childNodes], at = all.indexOf(b); for (const x of [...a.parentNode.childNodes]) if (x !== a) x.remove();
+      a.before(...all.slice(0, at)); a.after(...all.slice(at + 1));
+    }
+    return true;
+  }
 
   function draw() {
     if (!sid) { host.remove(); closeTos(); shape = ''; return; }
@@ -345,33 +391,36 @@
     if (is === 'pill' || (is === 'float' && !open && !peek)) {
       if (busy && wrap.querySelector('.pill')) return; // it is being dragged
       settle();
-      wrap.innerHTML = `<button class="pill" title="${T('Notes of this session: click to open, drag to move or to a side panel')}">${PIN}${shown().length}${warn}</button>`;
+      wrap.innerHTML = `<button class="pill" title="${T('Notes of this session: click to open, drag to move or to a side panel')}">${PIN}${shown().length}${you()}${warn}</button>`;
       const p = wrap.firstChild; place(p); p.onclick = () => { if (mode === 'float') { open = true; chrome.storage.local.set({ open }); } else peek = true; draw(); };
       drag(p);
       return;
     }
-    if (!changed && (editing || busy || typing)) return; // never redraw under the person's typing, dragging or resizing
+    // never redraw under the person's dragging, resizing or editing. The box they write in stays as it is, and the rest is drawn around it.
+    const held = !changed && typing && wrap.contains(root.activeElement) && root.activeElement.closest('li,.add');
+    if (!changed && (editing || busy || (typing && !held))) return;
     const dock = is === 'dock', shut = dock && !open;
-    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + kindOf(n) + (late(n) ? ' late' : '') : n.see ? 'see' + (sure(n) ? ' sure' : '') : ''}"><div class="txt" title="${T('Double-click to edit. Drag right to send, left to close, up or down to move')}">${n.see ? twoTone(n.text) : esc(n.text)}</div><button class="exp lnk" hidden>${T(full.has(n.id) ? 'Show less' : 'Show more')}</button>
+    const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + kindOf(n) + (late(n) ? ' late' : '') : n.see ? 'see' + (sure(n) ? ' sure' : '') : ''}"><div class="txt" title="${T('Double-click to edit. Drag right to send, left to close, up or down to move')}">${n.see ? twoTone(n.text) : rich(n.text)}</div><button class="exp lnk" hidden>${T(full.has(n.id) ? 'Show less' : 'Show more')}</button>
       <div class="meta"><span title="${esc(ccn.groupOf(sid) ? T('Written in {0}', ccn.nameOf(n.from || sid)) : '')}">${n.by === 'claude' ? 'Claude' : T('you')}</span><span>${when(n.at)}</span><span class="nid" title="${T('Click to copy')}">#${n.id}</span>${ccn.groupOf(sid) && !n.sent && !n.see ? `<span class="free">${T(kinds.kept.says)}</span>` : ''}</div>${n.see && !n.sent ? seeHtml(n) : ''}${n.sent ? sentHtml(n) : ''}${n.points && !n.sent?.thread.some((t) => t.points) ? pointsHtml(n) : ''}${asking === n.id && n.sent?.state !== 'waiting'
       ? `<div class="ask">${T(endsFork(n) ? 'Close it and its fork?' : 'Close?')} <button class="yes">${T('Yes')}</button><button class="no">${T('No')}</button></div>`
       : `<div class="acts"><button class="ib go" title="${T(n.sent ? 'Send again, or to another session' : 'Send to a session')}" aria-label="${T('Send this note to a session')}">${PLANE}</button><button class="ib x" title="${T(n.sent?.state === 'waiting' ? 'Cancel…' : 'Close this note')}" aria-label="${T(n.sent?.state === 'waiting' ? 'Cancel…' : 'Close this note')}">${CROSS}</button></div>`}</li>`;
-    const count = shown().length, title = `${T('Notes')}${count ? ` <b>${count}</b>` : ''}`;
+    const count = shown().length, title = `${T('Notes')}${count ? ` <b>${count}</b>` : ''}${you()}`;
     const html = `<div class="card ${dock ? 'dock' : 'float'}${shut ? ' shut' : ''}"><div class="head" title="${T('Drag to a side panel, or anywhere')}">${dock ? `<button class="t fold" title="${T(shut ? 'Show the notes' : 'Fold the notes')}" aria-expanded="${!shut}">${title}${DOWN}${shut ? warn : ''}</button><span style="flex:1"></span>` : `<span class="t">${title}</span>`}<button class="ib where" title="${T('Where the notes are')}" aria-label="${T('Where the notes are')}">${{ left: LEFT, right: RIGHT, float: FLOAT }[mode]}</button>${dock ? '' : `<button class="ib min" title="${T('Minimize')}" aria-label="${T('Minimize')}">${MINUS}</button>`}</div>
       ${shut ? '' : `${off.length ? `<div class="off"><span>${T('claude.ai changed its page. These may not work: {0}.', esc(off.map((x) => T(x)).join(', ')))}</span><button class="ib hush" title="${T('Hide this')}" aria-label="${T('Hide this')}">${CROSS}</button></div>` : ''}${err ? `<div class="err">${esc(err)}</div>` : ''}
       ${count ? `<ul>${shown().map(noteHtml).join('')}</ul>` : (err ? '' : `<div class="empty">${T(loaded ? 'No notes yet.' : 'Loading…')}</div>`)}
       ${[...closing.values()].map((c) => `<div class="undo" data-id="${c.note.id}"><span>${T('Closed: {0}', esc(c.note.text.slice(0, 60)))}</span><button>${T('Undo')}</button></div>`).join('')}
       <div class="add"><div class="grip" title="${T('Drag to make room')}"></div><div class="field"><textarea rows="1" placeholder="${T('Add a note')}" title="${T('Enter saves, Shift+Enter makes a new line')}" maxlength="${MAX}"></textarea>
-        <div class="row"><button class="ib mic${rec ? ' on' : ''}" title="${T(rec ? 'Listening… click to stop' : 'Dictate')}" aria-label="${T('Dictate')}">${MIC}</button><button class="lang" title="${T('Dictation language')}">${micLang.slice(0, 2).toUpperCase()}</button><span class="sp"></span>${draft.length > MAX - 300 ? `<span class="hint">${draft.length}/${MAX}</span>` : ''}<button class="ib go${draft.trim() ? ' ready' : ''}" title="${T('Send to a session')}" aria-label="${T('Send what is written to a session')}">${PLANE}</button></div></div></div>`}
+        <div class="row"><button class="ib mic${rec ? ' on' : ''}" title="${T(rec ? 'Listening… click to stop' : 'Dictate')}" aria-label="${T('Dictate')}">${MIC}</button><button class="lang" title="${T('Dictation language')}">${micLang.slice(0, 2).toUpperCase()}</button><span class="sp"></span>${bag.draft.length > MAX - 300 ? `<span class="hint">${bag.draft.length}/${MAX}</span>` : ''}<button class="ib go${bag.draft.trim() ? ' ready' : ''}" title="${T('Send to a session')}" aria-label="${T('Send what is written to a session')}">${PLANE}</button></div></div></div>`}
       ${(dock ? (shut ? [] : ['t']) : ['l', 'r', 't', 'b', 'tl', 'tr', 'bl', 'br']).map((d) => `<div class="rz ${d}" data-d="${d}"></div>`).join('')}</div>`;
     // nothing changed since the last poll: leave the card alone (a redraw would throw away the list's scroll position)
-    if (html === lastHtml && wrap.firstChild?.classList?.contains('card')) return;
-    const keepScroll = wrap.querySelector('ul')?.scrollTop ?? 0;
+    if (html === lastHtml && (held || !partly) && wrap.firstChild?.classList?.contains('card')) return;
+    const keepScroll = wrap.querySelector('ul')?.scrollTop ?? 0, note = held && held.matches('li') ? held : null, noteAt = note?.offsetTop, back = () => { if (list) list.scrollTop = keepScroll + (note ? note.offsetTop - noteAt : 0); };
     // the cursor stays in the box, so the next note can be typed right after Enter (replacing the box makes it lose the focus)
     const box = wrap.querySelector('.add textarea'), sel = box && root.activeElement === box ? [box.selectionStart, box.selectionEnd] : draftSel;
-    wrap.innerHTML = html; lastHtml = html;
-    const card = wrap.firstChild; place(card);
-    const list = card.querySelector('ul'); if (list) list.scrollTop = keepScroll;
+    if (held) { if (!around(held, html)) return; } else wrap.innerHTML = html;
+    lastHtml = html; partly = !!held;
+    const card = wrap.firstChild, my = bag; place(card);
+    const list = card.querySelector('ul'); back();
     const min = card.querySelector('.min'); if (min) min.onclick = () => { settle(); if (mode === 'float') { open = false; chrome.storage.local.set({ open }); } peek = false; draw(); };
     const fold = card.querySelector('.fold'); if (fold) fold.onclick = () => { settle(); open = !open; chrome.storage.local.set({ open }); draw(); };
     const hush = card.querySelector('.hush'); if (hush) hush.onclick = () => ccn.hush();
@@ -380,6 +429,7 @@
     card.querySelectorAll('.rz').forEach((h) => (dock ? dockSize(card, h) : resize(card, h, h.dataset.d)));
     if (shut) return;
     card.querySelectorAll('li').forEach((li) => {
+      if (li === note) return;
       const id = li.dataset.id, n = notes.find((x) => x.id === id), txt = li.querySelector('.txt');
       const exp = li.querySelector('.exp');
       if (full.has(id) || txt.scrollHeight > txt.clientHeight + 2) exp.hidden = false;
@@ -390,8 +440,8 @@
       const yes = li.querySelector('.yes'), shutNote = () => {
         asking = null;
         const s = sid;
-        const timer = setTimeout(async () => { closing.delete(id); await call(`/s/${s}/notes/${id}?by=person`, 'DELETE'); refresh(); }, UNDO_MS);
-        closing.set(id, { note: n, timer }); draw();
+        const timer = setTimeout(async () => { closing.delete(id); await tell(`/s/${s}/notes/${id}?by=person`, 'DELETE'); }, UNDO_MS);
+        closing.set(id, { note: n, timer, sid: s }); draw();
       };
       if (yes) yes.onclick = shutNote;
       const go = li.querySelector('.go'); if (go) go.onclick = () => sendMenu(go, () => n.text, (to, after) => tell(`/s/${sid}/notes/${id}/send`, 'POST', { to, after, by: 'person' }), id);
@@ -400,10 +450,10 @@
       const plan = li.querySelector('.plan'); if (plan) plan.onclick = () => { if (!plans.delete(id)) plans.add(id); draw(); };
       const why = li.querySelector('.reason');
       if (why) {
-        const fitWhy = () => { why.style.height = 'auto'; why.style.height = Math.min(why.scrollHeight + 2, 160) + 'px'; }, back = () => { typing = false; asking = null; reasons.delete(id); lastHtml = ''; draw(); };
-        const off = async () => { typing = false; const b = li.querySelector('.callit'); b.disabled = why.disabled = true; if (await tell(`/s/${sid}/notes/${id}/cancel`, 'POST', { text: why.value.trim(), by: 'person' })) { asking = null; reasons.delete(id); } lastHtml = ''; draw(); };
-        why.value = reasons.get(id) || ''; fitWhy();
-        why.onfocus = () => { typing = true; }; why.onblur = () => { typing = false; }; why.oninput = () => { reasons.set(id, why.value); fitWhy(); }; why.onkeypress = why.onkeyup = (e) => e.stopPropagation();
+        const fitWhy = () => { why.style.height = 'auto'; why.style.height = Math.min(why.scrollHeight + 2, 160) + 'px'; }, back = () => { typing = false; asking = null; my.reasons.delete(id); keep(my); lastHtml = ''; draw(); };
+        const off = async () => { typing = false; const b = li.querySelector('.callit'); b.disabled = why.disabled = true; if (await tell(`/s/${sid}/notes/${id}/cancel`, 'POST', { text: why.value.trim(), by: 'person' })) { asking = null; my.reasons.delete(id); keep(my); } lastHtml = ''; draw(); };
+        why.value = bag.reasons.get(id) || ''; fitWhy();
+        why.onfocus = () => { typing = true; }; why.onblur = () => { typing = false; }; why.oninput = () => { my.reasons.set(id, why.value); keep(my); fitWhy(); }; why.onkeypress = why.onkeyup = (e) => e.stopPropagation();
         why.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); back(); } if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); off(); } };
         li.querySelector('.callit').onclick = off; li.querySelector('.keep').onclick = back;
       }
@@ -414,28 +464,31 @@
       const re = li.querySelector('.reply');
       if (re) {
         const fitRe = () => { re.style.height = 'auto'; re.style.height = Math.min(re.scrollHeight + 2, 160) + 'px'; };
-        re.value = replies.get(id) || ''; fitRe();
+        re.value = bag.replies.get(id) || ''; fitRe();
         re.onfocus = () => { typing = true; }; re.onblur = () => { typing = false; };
-        re.oninput = () => { replies.set(id, re.value); fitRe(); };
+        re.oninput = () => { my.replies.set(id, re.value); keep(my); fitRe(); };
         re.onkeypress = re.onkeyup = (e) => e.stopPropagation();
         re.onkeydown = async (e) => {
           e.stopPropagation();
           if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
           e.preventDefault(); const t = re.value.trim(); if (!t) return;
           typing = false; re.disabled = true; // off while it is sent, so a second Enter cannot send it twice
-          if (await tell(`/s/${sid}/notes/${id}/answer`, 'POST', { text: t })) { replies.delete(id); replying.delete(id); }
+          if (await tell(`/s/${sid}/notes/${id}/answer`, 'POST', { text: t })) { my.replies.delete(id); keep(my); replying.delete(id); }
           lastHtml = ''; draw();
         };
       }
       li.querySelectorAll('.pt').forEach((el) => {
-        const i = +el.dataset.i, key = id + ':' + i, say = (text) => { typing = false; return tell(`/s/${sid}/notes/${id}/point`, 'POST', { i, text }).then((ok) => { if (ok) saying.delete(key); lastHtml = ''; draw(); }); };
+        const i = +el.dataset.i, key = id + ':' + i, say = async (text) => {
+          if (sending.has(key)) return; typing = false; sending.set(key, text); draw(); // seen at once, also where the server is far
+          const ok = await tell(`/s/${sid}/notes/${id}/point`, 'POST', { i, text }); sending.delete(key); if (ok) { my.saying.delete(key); keep(my); } lastHtml = ''; draw();
+        };
         el.querySelectorAll('[data-say]').forEach((b) => { b.onclick = () => say(b.dataset.say); });
         const chg = el.querySelector('.chg'); if (chg) chg.onclick = () => say('');
         const t = el.querySelector('.own-t'); if (!t) return;
         // with words of their own typed, the ready-made answers give way to Send: a click on one of them would throw the words away
         const go = el.querySelector('.go'); go.onclick = () => { if (t.value.trim()) say(t.value.trim()); };
         const fit = () => { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight + 2, 160) + 'px'; el.classList.toggle('typed', !!t.value.trim()); };
-        t.value = saying.get(key) || ''; fit(); t.onfocus = () => { typing = true; }; t.onblur = () => { typing = false; }; t.oninput = () => { saying.set(key, t.value); fit(); };
+        t.value = bag.saying.get(key) || ''; fit(); t.onfocus = () => { typing = true; }; t.onblur = () => { typing = false; }; t.oninput = () => { my.saying.set(key, t.value); keep(my); fit(); };
         t.onkeypress = t.onkeyup = (e) => e.stopPropagation();
         t.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') t.blur(); if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return; e.preventDefault(); if (t.value.trim()) say(t.value.trim()); };
       });
@@ -451,41 +504,45 @@
         if (!await copy('#' + id)) return document.getSelection().selectAllChildren(nid);   // refused: selected, so that Ctrl+C does it
         document.getSelection().removeAllRanges(); nid.classList.add('ok'); setTimeout(() => nid.classList.remove('ok'), 1200);
       };
-      txt.ondblclick = () => {
+      const edit = (text) => {
         if (editing) return;
-        editing = id; exp.hidden = true; txt.textContent = n.text; txt.contentEditable = 'plaintext-only'; txt.focus();
+        editing = id; exp.hidden = true; txt.textContent = text; txt.contentEditable = 'plaintext-only'; txt.focus();
         document.getSelection().selectAllChildren(txt); document.getSelection().collapseToEnd();
-        const done = async (keep) => {
+        const done = async (save) => {
           if (editing !== id) return; editing = null; finishEdit = null; lastHtml = '';
           const t = txt.textContent.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();   // line breaks stay
-          if (keep && t && t !== n.text) { n.text = t; draw(); await call(`/s/${sid}/notes/${id}`, 'PATCH', { text: t, by: 'person' }); }
-          refresh();
+          if (!save || !t || t === n.text) return refresh();
+          const was = n.text; n.text = t; draw();
+          if (await tell(`/s/${sid}/notes/${id}`, 'PATCH', { text: t, by: 'person' }) || editing || my !== bag) return;
+          n.text = was; unsaved = { id, text: t }; lastHtml = ''; draw(); // not saved: the note is open again, with what was written
         };
         txt.onkeypress = txt.onkeyup = (e) => e.stopPropagation();
         txt.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(true); } if (e.key === 'Escape') done(false); };
         txt.onblur = () => done(true);
         finishEdit = done;
       };
+      txt.ondblclick = () => edit(n.text);
+      if (unsaved?.id === id) { const { text } = unsaved; unsaved = null; edit(text); }
     });
-    if (list) list.scrollTop = keepScroll; // again: the boxes in the notes have their height only now, and it crept a little each time
+    back(); glow(); // again: the boxes in the notes have their height only now, and it crept a little each time
     card.querySelectorAll('.undo').forEach((u) => {
       u.querySelector('button').onclick = () => { const c = closing.get(u.dataset.id); if (c) { clearTimeout(c.timer); closing.delete(u.dataset.id); } draw(); };
     });
-    const input = card.querySelector('.add textarea');
-    const fit = () => { input.style.height = 'auto'; input.style.height = Math.max(draftH, Math.min(input.scrollHeight, innerHeight * 0.5)) + 'px'; };
-    input.value = draft; fit();
-    if (sel) { input.focus(); input.setSelectionRange(sel[0], sel[1]); }
+    if (held && !note) return; // the box for a new note was left as it is
+    const input = card.querySelector('.add textarea'), goNew = card.querySelector('.add .go');
+    const fit = () => { input.style.height = 'auto'; input.style.height = Math.max(draftH, Math.min(input.scrollHeight, innerHeight * 0.5)) + 'px'; goNew.classList.toggle('ready', !!input.value.trim()); };
+    input.value = bag.draft; fit();
+    if (sel && !note) { input.focus(); input.setSelectionRange(sel[0], sel[1]); }
     input.onfocus = () => { typing = true; };
     input.onblur = () => { typing = false; draftSel = null; };
-    input.oninput = () => { draft = input.value; fit(); goNew.classList.toggle('ready', !!draft.trim()); };
-    input.addEventListener('fit', fit);   // dictation filled the box
-    const goNew = card.querySelector('.add .go');
+    input.oninput = () => { my.draft = input.value; keep(my); fit(); };
+    input.addEventListener('fit', fit);   // something else filled the box
     goNew.onclick = () => {
       if (!input.value.trim()) { input.focus(); return; }
       sendMenu(goNew, () => input.value.trim(), async (to, after) => {
         const t = input.value.trim(); if (!t) return;
         if (rec) { rec.onresult = null; rec.stop(); }
-        if (await tell(`/s/${sid}/notes`, 'POST', { text: t, by: 'person', to, after })) { draft = ''; draftSel = null; lastHtml = ''; draw(); }
+        if (await tell(`/s/${sid}/notes`, 'POST', { text: t, by: 'person', to, after })) { my.draft = ''; keep(my); draftSel = null; lastHtml = ''; draw(); fill(); }
       });
     };
     card.querySelector('.add .mic').onclick = () => mic();
@@ -502,9 +559,12 @@
       e.preventDefault();
       if (rec) { rec.onresult = null; rec.stop(); }
       const t = input.value.trim(); if (!t) return;
-      draft = ''; input.value = ''; fit();
-      await call(`/s/${sid}/notes`, 'POST', { text: t, by: 'person' });
-      typing = false; refresh();
+      my.going.push(t); my.draft = ''; input.value = ''; fit(); keep(my); // the box is free for the next one; the text is let go of only when it is saved
+      const r = await call(`/s/${my.sid}/notes`, 'POST', { text: t, by: 'person' }); my.going.splice(my.going.indexOf(t), 1);
+      if (r.error) { my.draft = [t, my.draft].filter(Boolean).join('\n'); err = T('Not sent. Notes server: {0}', r.error); }
+      keep(my); if (my !== bag) return;
+      if (!r.error) return refresh();
+      fill(); draw();
     };
     // the grip above the box: drag it up to make the box taller (the list above gives up the room)
     card.querySelector('.add .grip').onmousedown = (e) => {
@@ -717,13 +777,33 @@
     };
   }
 
+  // A session opened because it has something for the person: the note that says so comes into view and lights up for a moment.
+  let aim = null, here = null;
+  const newsOf = () => ccn.groupOf(sid)?.sessions.find((s) => s.id === sid)?.status?.done?.note || 'any';
+  function point(done) {
+    const l = shown(), n = l.find((n) => n.sent?.to === sid && (n.sent.state === 'question' || late(n))) || l.find((n) => n.see && !n.sent && !sure(n) && (n.from || sid) === sid) || l.find((n) => n.id === done);
+    const li = n && root.querySelector(`li[data-id="${n.id}"]`); if (!li || editing || busy) return;
+    const ul = li.parentNode, top = li.offsetTop - 6; if (top < ul.scrollTop || li.offsetTop + li.offsetHeight > ul.scrollTop + ul.clientHeight) ul.scrollTop = top;
+    here = { id: n.id, at: Date.now() }; glow();
+  }
+  function glow() {
+    const gone = here ? Date.now() - here.at : 0, li = here && root.querySelector(`li[data-id="${here.id}"]`); if (gone > 2400) { here = null; return; }
+    if (li && !li.classList.contains('here')) { li.style.animationDelay = -gone + 'ms'; li.classList.add('here'); li.onanimationend = () => { li.classList.remove('here'); li.style.animationDelay = ''; }; }
+  }
+  // a click on the session that is open already does the same; any other one changes the address, see follow()
+  document.addEventListener('click', (e) => { if (sid && e.target.closest?.('a[href]')?.getAttribute('href') === '/code/' + sid && location.pathname.endsWith('/' + sid)) point(newsOf()); });
+
   async function refresh() {
     if (!sid) return;
-    const r = await call(`/s/${sid}/notes`);
+    const of = sid, r = await call(`/s/${sid}/notes`); if (of !== sid) return;
     if (r.error) err = r.error === 'no-server' ? T('Set the notes server: click the extension icon.') : T('Notes server: {0}', r.error);
-    else { err = ''; notes = r.data; }
+    else {
+      err = ''; notes = r.data; const my = bag, gone = PARTS.flatMap((k) => [...my[k].keys()].filter((id) => !notes.some((n) => n.id === id.split(':')[0])).map((id) => my[k].delete(id))); // typed under a note that is no more
+      if (gone.length) keep(my);
+    }
     loaded = true;
     draw();
+    if (aim && !r.error) { const id = aim; aim = null; point(id); }
   }
 
   // claude.ai is a single-page app: follow the URL
@@ -731,7 +811,7 @@
     const m = location.pathname.match(/\/code\/(session_[A-Za-z0-9]+)/);
     const next = m ? m[1] : null;
     if (next === sid) return;
-    sid = next; notes = []; err = ''; editing = null; draft = ''; draftSel = null; typing = false; loaded = false; asking = null; closing.clear(); replies.clear(); replying.clear(); saying.clear(); plans.clear(); reasons.clear(); full.clear(); older.clear(); closeTos(); peek = false;
+    closeNow(); sid = next; bag = bagOf(sid); aim = sid && newsOf(); here = unsaved = null; notes = []; err = ''; editing = null; draftSel = null; typing = false; loaded = false; asking = null; replying.clear(); plans.clear(); full.clear(); older.clear(); closeTos(); peek = false;
     clearInterval(timer);
     if (sid) { refresh(); timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS); } else draw();
   }
