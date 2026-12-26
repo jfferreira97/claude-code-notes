@@ -251,8 +251,6 @@
     if (n.sent.state === 'sent' && s && !s.online) return T('waiting, the session is offline');
     return T(kinds[kindOf(n)]?.says || n.sent.state) + (n.sent.state === 'question' && n.points?.length > 1 ? T(', {0} to go', n.points.filter((p) => !p.answer).length) : '');
   };
-  // the last note of a fork, done: closing it closes the fork (the server does it)
-  const endsFork = (n) => n.sent?.state === 'done' && ccn.forks && !!ccn.groupOf(n.sent.to)?.sessions.find((s) => s.id === n.sent.to)?.fork && notes.filter((x) => x.sent?.to === n.sent.to).length === 1;
   function sentHtml(n) {
     const s = n.sent, me = s.to === sid, ask = (s.state === 'question' && !n.points) || replying.has(n.id) || !!bag.replies.get(n.id)?.trim();
     const fork = ccn.groupOf(s.to)?.sessions.find((x) => x.id === s.to)?.fork; // a fork is called after its note: saying it again helps nobody
@@ -402,7 +400,7 @@
     const dock = is === 'dock', shut = dock && !open;
     const noteHtml = (n) => `<li data-id="${n.id}" class="${full.has(n.id) ? 'full ' : ''}${n.sent ? 'to-' + kindOf(n) + (late(n) ? ' late' : '') : n.see ? 'see' + (sure(n) ? ' sure' : '') : ''}"><div class="txt" title="${T('Double-click to edit. Drag right to send, left to close, up or down to move')}">${n.see ? twoTone(n.text) : rich(n.text)}</div><button class="exp lnk" hidden>${T(full.has(n.id) ? 'Show less' : 'Show more')}</button>
       <div class="meta"><span title="${esc(ccn.groupOf(sid) ? T('Written in {0}', ccn.nameOf(n.from || sid)) : '')}">${n.by === 'claude' ? 'Claude' : T('you')}</span><span>${when(n.at)}</span><span class="nid" title="${T('Click to copy')}">#${n.id}</span>${ccn.groupOf(sid) && !n.sent && !n.see ? `<span class="free">${T(kinds.kept.says)}</span>` : ''}</div>${n.see && !n.sent ? seeHtml(n) : ''}${n.sent ? sentHtml(n) : ''}${n.points && !n.sent?.thread.some((t) => t.points) ? pointsHtml(n) : ''}${asking === n.id && n.sent?.state !== 'waiting'
-      ? `<div class="ask">${T(endsFork(n) ? 'Close it and its fork?' : 'Close?')} <button class="yes">${T('Yes')}</button><button class="no">${T('No')}</button></div>`
+      ? `<div class="ask">${T('Close?')} <button class="yes">${T('Yes')}</button><button class="no">${T('No')}</button></div>`
       : `<div class="acts"><button class="ib go" title="${T(n.sent ? 'Send again, or to another session' : 'Send to a session')}" aria-label="${T('Send this note to a session')}">${PLANE}</button><button class="ib x" title="${T(n.sent?.state === 'waiting' ? 'Cancel…' : 'Close this note')}" aria-label="${T(n.sent?.state === 'waiting' ? 'Cancel…' : 'Close this note')}">${CROSS}</button></div>`}</li>`;
     const count = shown().length, title = `${T('Notes')}${count ? ` <b>${count}</b>` : ''}${you()}`;
     const html = `<div class="card ${dock ? 'dock' : 'float'}${shut ? ' shut' : ''}"><div class="head" title="${T('Drag to a side panel, or anywhere')}">${dock ? `<button class="t fold" title="${T(shut ? 'Show the notes' : 'Fold the notes')}" aria-expanded="${!shut}">${title}${DOWN}${shut ? warn : ''}</button><span style="flex:1"></span>` : `<span class="t">${title}</span>`}<button class="ib where" title="${T('Where the notes are')}" aria-label="${T('Where the notes are')}">${{ left: LEFT, right: RIGHT, float: FLOAT }[mode]}</button>${dock ? '' : `<button class="ib min" title="${T('Minimize')}" aria-label="${T('Minimize')}">${MINUS}</button>`}</div>
@@ -632,7 +630,7 @@
         m.preventDefault(); const d = m.clientX - x0, a = Math.abs(d), side = d > 0 ? 'send' : 'shut';
         dx = Math.sign(d) * (a < far ? a : Math.min(far + (a - far) * .4, W * .6)); // past the point it gets heavier
         li.style.transform = `translateX(${dx}px) rotate(${(dx / W * 1.6).toFixed(2)}deg)`; under.style.setProperty('--p', Math.min(1, a / far).toFixed(3));
-        if (!under.classList.contains(side)) under.innerHTML = `<span class="lb">${d > 0 ? PLANE + T('Send') : CROSS + (endsFork(n) ? `<span>${T('Close it')}<br>${T('and its fork')}</span>` : T(n.sent?.state === 'waiting' ? 'Cancel…' : 'Close'))}</span>`;
+        if (!under.classList.contains(side)) under.innerHTML = `<span class="lb">${d > 0 ? PLANE + T('Send') : CROSS + T(n.sent?.state === 'waiting' ? 'Cancel…' : 'Close')}</span>`;
         under.className = `under ${side}${a >= far ? ' armed' : ''}`;
       };
       move(first);

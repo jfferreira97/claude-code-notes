@@ -33,7 +33,7 @@ var ccnWords = (() => {
     'Answer, Enter sends': 'Responde, Enter envia', 'Reply': 'Responder', 'Change': 'Mudar', 'Agree': 'Concordo', 'If not, write': 'Se não, escreve', 'Or write': 'Ou escreve', 'Your answer': 'A tua resposta', 'Send': 'Enviar',
     'Show more': 'Ver mais', 'Show less': 'Ver menos', 'Written in {0}': 'Escrita em {0}', 'Click to copy': 'Clica para copiar',
     'Double-click to edit. Drag right to send, left to close, up or down to move': 'Duplo clique para editar. Arrasta para a direita para enviar, para a esquerda para fechar, para cima ou para baixo para mudar de lugar',
-    'Close it and its fork?': 'Fechar a nota e o fork?', 'Close?': 'Fechar?', 'Yes': 'Sim', 'No': 'Não', 'Close it': 'Fechar', 'and its fork': 'e o fork', 'Close': 'Fechar', 'Close this note': 'Fechar esta nota',
+    'Close?': 'Fechar?', 'Yes': 'Sim', 'No': 'Não', 'Close': 'Fechar', 'Close this note': 'Fechar esta nota',
     'Send again, or to another session': 'Enviar outra vez, ou para outra sessão', 'Send to a session': 'Enviar para uma sessão', 'Send this note to a session': 'Enviar esta nota para uma sessão', 'Send what is written to a session': 'Enviar o que está escrito para uma sessão',
     '(interrupted before it finished)': '(interrompida antes de acabar)', '(the turn ended with an error)': '(parou com um erro)',
     '(It stopped an hour ago without saying whether this is done. Write here to have it go on.)': '(Parou há uma hora sem dizer se isto está feito. Escreve aqui para continuar.)',

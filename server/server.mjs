@@ -520,9 +520,6 @@ createServer(async (req, res) => {
     save(owner, notes); if (!['sent', 'done'].includes(gone.sent?.state)) log(hears(owner, gone), 'closed', gone, url.searchParams.get('by'));
     if (OPEN.includes(gone.sent?.state)) stopWaiting(gone.id, 'which was closed before it was done');
     send(res, 200, { ok: true });
-    // the last note of a fork, done and closed by the person: the fork's job is over
-    const to = gone.sent?.to, fork = to && member(to)?.fork;
-    if (fork && FORK_CMD && gone.sent.state === 'done' && url.searchParams.get('by') !== 'claude' && !seen.get(to)?.busy && !every().some((n) => n.sent?.to === to)) closeFork(to).catch((e) => console.log(now(), 'fork not closed:', e.message));
     return;
   }
   send(res, 405, { error: 'method' });

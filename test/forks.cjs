@@ -1,4 +1,4 @@
-// The sheet of a session; forks: opened on purpose, given a note, closed with it; notes that wait for one another.
+// The sheet of a session; forks: opened on purpose, given a note, closed on purpose; notes that wait for one another.
 const path = require('path'), shots = process.env.SHOTS;
 const A = 'session_e2eA', B = 'session_e2eB', F1 = 'session_e2eFork1';
 require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, opened }) => {
@@ -104,13 +104,15 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, opened }) => {
   ok(/2 forks are open already/.test(await pop.locator('.bad').innerText()), 'no more than the machine takes, and it says so');
   await pop.locator('.cancel').click();
 
-  // done: closing its note closes it
+  // done: closing its last note leaves it open, only the person closes it
   await as(F1)(`/notes/${job.id}/state`, 'POST', { state: 'done', text: 'Moved.' });
   const li = card.locator(`li[data-id="${job.id}"]`); await li.getByText('done ✓').waitFor();
   await li.locator('.x').click();
-  ok(await li.getByText('Close it and its fork?').isVisible(), 'closing its last note says the fork closes too');
+  ok(await li.locator('.ask').isVisible() && !/fork/i.test(await li.locator('.ask').innerText()), 'closing its last note asks about the note only');
   await li.locator('.yes').click();
-  ok(await until(async () => !(await sessions()).some((y) => y.id === F1), 12000) && opened().includes(`close|${A}|1|Move the whole checkout to the new|${F1}`), 'and it does');
+  ok(await until(async () => !(await as(SID)('/notes')).some((n) => n.id === job.id), 12000), 'the note goes'); await new Promise((r) => setTimeout(r, 2000));
+  ok((await sessions()).some((y) => y.id === F1) && !opened().some((o) => o.startsWith('close|')), 'and the fork stays open');
+  await raw(`/s/${F1}/forks`, 'DELETE'); ok(!(await sessions()).some((y) => y.id === F1) && opened().includes(`close|${A}|1|Move the whole checkout to the new|${F1}`), 'closed on purpose, it closes');
   // the person deletes the conversation of the other on claude.ai: its session's mod is asked about it, and closes it
   ok((await as(A)('/status', 'POST', { state: 'idle' })).forks.includes(F2), 'the mod is told which forks are not running');
   await raw(`/s/${F2}/forks`, 'DELETE'); ok((await sessions()).length === 3, 'and one that is gone from claude.ai is closed');

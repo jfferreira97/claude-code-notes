@@ -87,7 +87,7 @@ The words are the note's own, or, for work without a note, the summary claude.ai
 
 Each time costs one request that reads the conversation, from the cache as a rule, and adds nothing to it. A session outside a group and without a sheet is left alone.
 
-**Forks.** Use *Fork* in claude.ai's own menu, on any device: it has the whole conversation, and is started by itself within about 15 seconds. Or send a note *In a new fork…*: it starts from the sheet, which is lighter, and is named after the note; a long note offers it first. Only you open forks, never a session. A fork works on the same files as its session, not on a copy. It closes when you delete or archive its conversation, or close its last finished note. Two at a time (`NOTES_FORKS_MAX`).
+**Forks.** Use *Fork* in claude.ai's own menu, on any device: it has the whole conversation, and is started by itself within about 15 seconds. Or send a note *In a new fork…*: it starts from the sheet, which is lighter, and is named after the note; a long note offers it first. Only you open forks, never a session. A fork works on the same files as its session, not on a copy. It closes when you delete or archive its conversation; closing its notes leaves it open. Two at a time (`NOTES_FORKS_MAX`).
 
 A note you only pin starts nothing: Claude sees it in its context the next time you talk.
 Notes written in, or sent to, another session stay out of a session's context; Claude can still list them.

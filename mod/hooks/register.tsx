@@ -626,7 +626,7 @@ export const register: Register = on => {
           ? `This session is a FORK of "${s.name}": a new conversation, opened by the person for one job, that starts from ${fork.whole ? `a copy of the conversation of "${s.name}"` : `the sheet of "${s.name}" and not from its conversation`}. The folder it started in is an empty one of its own; ` +
             'the project is the folder around it, and its files are the real ones, not a copy. Other sessions work on the same files at the same time: look at what changed before touching a file, change only what the job needs, and stage only your own changes. ' +
             'The job comes as a sent note or from the person here. When it is done, first add to the sheet (sheet tool, "add") one line with what was decided or changed that the session must know, then answer the note. ' +
-            'The fork is closed after that: leave nothing running that depends on it, and nothing worth keeping only in this conversation.\n\n'
+            'The person can close the fork at any time after that: leave nothing running that depends on it, and nothing worth keeping only in this conversation.\n\n'
           : 'The sheet of this session: its memory, which outlives the conversation. Trust it over a summary, and check it against the files before relying on a detail. It is brought up to date by itself once the work stops.\n\n') +
         (s.at ? `Written ${s.at.slice(0, 16).replace('T', ' ')} UTC:\n\n${s.text.trim()}` : `("${s.name}" has no sheet yet: read the project's own files.)`) +
         (others.some(Boolean) ? '\n\nWhat the other sessions of the group are on:\n' + others.filter(Boolean).join('\n') : '')
