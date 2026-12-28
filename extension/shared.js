@@ -35,9 +35,12 @@ var ccn = (() => {
     current: () => location.pathname.match(/\/code\/(session_[A-Za-z0-9]+)/)?.[1] || null,
     groupOf: (sid) => api.groups.find((g) => g.sessions.some((s) => s.id === sid)),
     nameOf: (sid) => api.groupOf(sid)?.sessions.find((s) => s.id === sid)?.name || T('another session'),
-    // the master first, then its threads in the order they were picked
+    // the part of its group a session is in, with the forks of its sessions; the master is above them all
+    partOf: (g, sid) => { const at = g.sessions.find((s) => s.id === sid)?.fork?.of || sid; return at !== g.master && g.parts?.find((p) => p.sessions.includes(at)) || null; },
+    // the master first, then its threads in the order they were picked, a part of the group together where its first one is
     // (a fork comes right after the session it came from)
     ordered: (g) => g.sessions.filter((s) => !s.fork).sort((a, b) => (b.id === g.master) - (a.id === g.master))
+      .flatMap((s, i, all) => { const p = api.partOf(g, s.id); return !p ? [s] : all.find((x) => api.partOf(g, x.id) === p) !== s ? [] : p.sessions.map((id) => all.find((x) => x.id === id && id !== g.master)).filter(Boolean); })
       .flatMap((s) => [s, ...g.sessions.filter((f) => f.fork?.of === s.id).sort((a, b) => a.fork.n - b.fork.n)]),
     onGroups: (fn) => { listeners.add(fn); fn(); },
     async refreshGroups() {

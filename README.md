@@ -89,7 +89,7 @@ Each time costs one request that reads the conversation, from the cache as a rul
 
 **Forks.** Use *Fork* in claude.ai's own menu, on any device: it has the whole conversation, and is started by itself within about 15 seconds. Or send a note *In a new fork…*: it starts from the sheet, which is lighter, and is named after the note; a long note offers it first. Only you open forks, never a session. A fork works on the same files as its session, not on a copy. It closes when you delete or archive its conversation; closing its notes leaves it open. Two at a time (`NOTES_FORKS_MAX`). If one turns into lasting work, tell it that it stays: it becomes a session like the others, with a sheet of its own.
 
-**Parts of a group.** Some sessions of a group can share a main sheet (up to 4,000 characters) with what holds for all of them. Each starts with it, beside its own, and is told when another one changes it.
+**Parts of a group.** Some sessions of a group can share a main sheet (up to 4,000 characters) with what holds for all of them. Each starts with it, beside its own, and is told when another one changes it. In the list they are together, one step in, under a heading with the name of the part; it folds like the group, and then says what one of them has for you.
 
 A note you only pin starts nothing: Claude sees it in its context the next time you talk.
 Notes written in, or sent to, another session stay out of a session's context; Claude can still list them.

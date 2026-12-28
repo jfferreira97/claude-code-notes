@@ -3,7 +3,9 @@
 // The list belongs to the page's React app, so nothing in it is ever moved, rewritten or removed. Rows get data-ccn-*
 // attributes, a stylesheet draws the tree from them, and the CSS `order` of the rows (the list is a flex column) brings a
 // group together. When the master is in another section (pinned, or moved to one), its threads are drawn under it there,
-// with CSS anchor positioning: for the page they are still where they were. Two small buttons are added: one beside the list's own heading button, one on each master (fold/unfold).
+// with CSS anchor positioning: for the page they are still where they were. Small buttons are added: one beside the list's own heading button, one on each master (fold/unfold).
+// A part of a group is one step further in, under a heading with its name. The heading is a button in the row of the part's first
+// session, which gets room for it on top; folded, that row is only the heading.
 // If claude.ai changes its page and the rows are not recognised, nothing is tagged and the list looks as it always did.
 (() => {
   const { page } = ccn, { T } = ccnWords, LINK = page.sessionLink;
@@ -20,40 +22,54 @@
   const ALONE = `${page.menuPin},${page.menuMove}`;
   // every colour comes from the row's own text colour, so light, dark and any later theme just work
   const TALL = 16; // the room of the line under a name
+  const HEAD = 28; // the room of the heading of a part
   const LOOK = `
     [data-ccn-role=master] a > :first-child{margin-inline-start:18px !important}
     [data-ccn-role=thread] a > :first-child{margin-inline-start:24px !important}
     /* a fork hangs from the name of its session. claude.ai may set such a row in by itself: --ccn-in (its words) and --ccn-by (the whole link) take that back */
     [data-ccn-role=thread][data-ccn-fork] a > :first-child{margin-inline-start:calc(44px - var(--ccn-in,0px)) !important}
-    [data-ccn-hidden]{display:none !important}
+    /* in a part: one step further in, and its forks one more */
+    [data-ccn-role=thread][data-ccn-part] a > :first-child{margin-inline-start:44px !important}
+    [data-ccn-role=thread][data-ccn-part][data-ccn-fork] a > :first-child{margin-inline-start:calc(66px - var(--ccn-in,0px)) !important}
+    [data-ccn-hidden],[data-ccn-shut] > :not(.ccn-part){display:none !important}
     [data-ccn-box]{position:relative}
     [data-ccn-through]{position:static !important}
     /* a thread follows its master, so pinning or moving it alone would do nothing: its menu leaves those two out */
     :root:has(${THREAD_MENU}) [role=menu] :is(${ALONE}),
     :root:has(${THREAD_MENU}) [role=menu] [role=group]:has(> ${page.menuMove}:only-child),
     :root:has(${THREAD_MENU}) [role=menu] [role=separator]:has(+ [role=group] > ${page.menuMove}:only-child){display:none !important}
-    [data-ccn-role=thread]::before{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:-2px;height:18px;width:9px;box-sizing:border-box;
+    [data-ccn-role=thread]::before{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:calc(var(--ccn-top,0px) - 2px);height:18px;width:9px;box-sizing:border-box;
       border:solid currentColor;border-width:0 0 1px 1px;border-bottom-left-radius:6px;opacity:.28}
-    [data-ccn-role=thread][data-ccn-fork]::before{left:37px}
-    [data-ccn-role=thread][data-ccn-fork]::after{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:-2px;bottom:1px;width:23px;opacity:.28;
-      background:linear-gradient(currentColor,currentColor) 0 0/var(--ccn-trunk,1px) 100% no-repeat,linear-gradient(currentColor,currentColor) 100% 100%/var(--ccn-next,0px) calc(100% - 12px) no-repeat}
-    [data-ccn-fork][data-ccn-last]{--ccn-trunk:0px}[data-ccn-fork][data-ccn-more]{--ccn-next:1px}
-    [data-ccn-role=thread]:not([data-ccn-last],[data-ccn-fork])::after{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:14px;bottom:1px;width:1px;background:currentColor;opacity:.28}
+    [data-ccn-role=thread]:is([data-ccn-fork],[data-ccn-part])::before{left:37px}[data-ccn-role=thread][data-ccn-part][data-ccn-fork]::before{left:59px}[data-ccn-shut]::before{display:none}
+    /* the lines that go on past a row: the master's, its part's, and the one it hangs from itself, which starts at its name */
+    [data-ccn-role=thread]:is([data-ccn-fork],[data-ccn-part])::after{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:-2px;bottom:1px;width:45px;opacity:.28;--l:linear-gradient(currentColor,currentColor);
+      background:var(--l) 0 100%/var(--ccn-trunk,1px) calc(100% - var(--ccn-bend,0px)) no-repeat,var(--l) 22px 0/var(--ccn-rest,0px) 100% no-repeat,var(--l) var(--ccn-own,22px) 100%/var(--ccn-next,0px) calc(100% - 12px - var(--ccn-top,0px)) no-repeat}
+    :is([data-ccn-fork],[data-ccn-part])[data-ccn-last]{--ccn-trunk:0px}:is([data-ccn-fork],[data-ccn-part])[data-ccn-more]{--ccn-next:1px}[data-ccn-part][data-ccn-rest]{--ccn-rest:1px}[data-ccn-part][data-ccn-fork]{--ccn-own:44px}[data-ccn-head]{--ccn-bend:11px}
+    [data-ccn-role=thread]:not([data-ccn-last],[data-ccn-fork],[data-ccn-part])::after{content:"";position:absolute;z-index:1;pointer-events:none;left:15px;top:14px;bottom:1px;width:1px;background:currentColor;opacity:.28}
     /* what the session is doing, under its name: drawn from an attribute, inside the row's own link, so it opens the session too */
     a[data-ccn-line]{position:relative}
     a[data-ccn-line]::after{content:attr(data-ccn-line);position:absolute;left:28px;right:10px;bottom:5px;font-size:11px;line-height:14px;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.55;pointer-events:none}
     [data-ccn-role=thread] a[data-ccn-line]::after{left:34px}[data-ccn-role=thread][data-ccn-fork] a[data-ccn-line]::after{left:calc(54px - var(--ccn-by,0px))}
-    a[data-ccn-mood=done]::after{opacity:.95}
+    [data-ccn-role=thread][data-ccn-part] a[data-ccn-line]::after{left:54px}[data-ccn-role=thread][data-ccn-part][data-ccn-fork] a[data-ccn-line]::after{left:calc(76px - var(--ccn-by,0px))}
+    a[data-ccn-mood=done]::after,.ccn-part i[data-mood=done]{opacity:.95}
     a[data-ccn-mood=done] > :first-child{font-weight:600}
-    a[data-ccn-mood=see]::after{opacity:1;color:color-mix(in srgb,#9b7bf0 70%,currentColor)}
-    a[data-ccn-mood=needs]::after{opacity:1;color:color-mix(in srgb,#d99a2b 78%,currentColor)}
+    a[data-ccn-mood=see]::after,.ccn-part i[data-mood=see]{opacity:1;color:color-mix(in srgb,#9b7bf0 70%,currentColor)}
+    a[data-ccn-mood=needs]::after,.ccn-part i[data-mood=needs]{opacity:1;color:color-mix(in srgb,#d99a2b 78%,currentColor)}
     .ccn-group[data-first]{opacity:.75 !important;visibility:visible !important}
     .ccn-fold{all:unset;box-sizing:border-box;position:absolute;z-index:2;left:5px;top:6px;width:20px;height:20px;display:grid;place-items:center;border-radius:5px;cursor:pointer;opacity:.6;color:inherit}
     .ccn-fold:hover{opacity:1;background:color-mix(in srgb,currentColor 12%,transparent)}
     .ccn-fold:focus-visible{opacity:1;outline:2px solid currentColor;outline-offset:-2px}
-    .ccn-fold svg{width:12px;height:12px;transition:transform .14s ease}
-    .ccn-fold[aria-expanded=false] svg{transform:rotate(-90deg)}
-    @media (prefers-reduced-motion:reduce){.ccn-fold svg{transition:none}}
+    :is(.ccn-fold,.ccn-part) svg{width:12px;height:12px;transition:transform .14s ease}
+    :is(.ccn-fold,.ccn-part)[aria-expanded=false] svg{transform:rotate(-90deg)}
+    @media (prefers-reduced-motion:reduce){:is(.ccn-fold,.ccn-part) svg{transition:none}}
+    .ccn-part{all:unset;box-sizing:border-box;position:absolute;z-index:2;left:27px;right:8px;top:0;height:${HEAD}px;padding:0 6px 0 27px;border-radius:6px;cursor:pointer;color:inherit;font-size:12px;line-height:${HEAD}px;text-align:start}
+    .ccn-part[data-told]{height:auto}
+    .ccn-part::before{content:"";position:absolute;pointer-events:none;left:-12px;top:-2px;height:17px;width:9px;box-sizing:border-box;border:solid currentColor;border-width:0 0 1px 1px;border-bottom-left-radius:6px;opacity:.28}
+    .ccn-part svg{position:absolute;left:4px;top:8px;opacity:.6}.ccn-part:hover svg{opacity:1}
+    .ccn-part :is(b,i){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:inherit}
+    .ccn-part b{font-weight:500;opacity:.7}.ccn-part:hover b{opacity:1}
+    .ccn-part i{margin-top:-5px;font-size:11px;line-height:14px}.ccn-part i:empty{display:none}
+    .ccn-part:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 
     [data-ccn-pick]{user-select:none}
     [data-ccn-pick] a{cursor:pointer !important}
@@ -95,7 +111,7 @@
   };
 
   const set = (el, k, v) => { if (v == null) { if (el.hasAttribute(k)) el.removeAttribute(k); } else if (el.getAttribute(k) !== String(v)) el.setAttribute(k, v); };
-  const TAGS = ['data-ccn-role', 'data-ccn-fork', 'data-ccn-more', 'data-ccn-last', 'data-ccn-hidden', 'data-ccn-pick', 'data-ccn-order', 'data-ccn-anchor', 'data-ccn-at', 'data-ccn-box', 'data-ccn-through', 'data-ccn-line', 'data-ccn-mood', 'data-ccn-tall'];
+  const TAGS = ['data-ccn-role', 'data-ccn-fork', 'data-ccn-more', 'data-ccn-last', 'data-ccn-hidden', 'data-ccn-pick', 'data-ccn-order', 'data-ccn-anchor', 'data-ccn-at', 'data-ccn-box', 'data-ccn-through', 'data-ccn-line', 'data-ccn-mood', 'data-ccn-tall', 'data-ccn-part', 'data-ccn-head', 'data-ccn-shut', 'data-ccn-rest'];
 
   // ---- the line under the name of each session of a group
   // Everything from the row down to its link is made taller by the same amount: the page gives some of them a height of their own.
@@ -105,6 +121,13 @@
   let plain = null; // the page's own padding under a name
   let cramped = 0; // how often in a row the page did not make the room
   let lineCss = '';
+  let unseen = false, again = false; // a row that comes into sight with this drawing could not be measured before it
+  // what the sessions that are folded away have for the person
+  const gist = (away) => {
+    const of = (mood) => away.filter((x) => ccn.line(x)?.mood === mood), [s] = of('needs'), done = of('done'), [w] = of('see');
+    return s ? { mood: 'needs', text: s.name + ': ' + ccn.line(s).text } : w ? { mood: 'see', text: w.name + ': ' + ccn.line(w).text }
+      : done.length ? { mood: 'done', text: T('Done') + ' · ' + done.map((x) => x.name).join(', ') } : null;
+  };
   function lines(g, shown, all, open, tag) {
     if (picking) return;
     const heights = new Set();
@@ -112,14 +135,14 @@
       let l = ccn.line(g.sessions.find((s) => s.id === r.sid) || {});
       // a folded group still says what its threads have for the person
       if (!open && r.sid === g.master && l?.mood !== 'needs') {
-        const of = (mood) => ccn.ordered(g).filter((x) => !shown.some((y) => y.sid === x.id) && ccn.line(x)?.mood === mood), [s] = of('needs'), done = of('done'), [w] = of('see');
-        if (s) l = { mood: 'needs', text: s.name + ': ' + ccn.line(s).text }; else if (!l && w) l = { mood: 'see', text: w.name + ': ' + ccn.line(w).text };
-        else if (!l && done.length) l = { mood: 'done', text: T('Done') + ' · ' + done.map((x) => x.name).join(', ') };
+        const theirs = gist(ccn.ordered(g).filter((x) => !shown.some((y) => y.sid === x.id)));
+        if (!l || theirs?.mood === 'needs') l = theirs || l;
       }
       if (!l || cramped > 3) continue;
       const els = chain(r);
-      for (const el of els) if (!el.hasAttribute('data-ccn-tall') && el.offsetHeight) own.set(el, el.offsetHeight);
-      if (!els.every((el) => own.has(el))) continue; // not on the screen
+      for (const el of els) if (!el.hasAttribute('data-ccn-tall') && !el.hasAttribute('data-ccn-head') && el.offsetHeight) own.set(el, el.offsetHeight);
+      if (!own.has(r.row) && r.row.hasAttribute('data-ccn-head')) own.set(r.row, low(all.get(g.master)));
+      if (!els.every((el) => own.has(el))) { unseen = true; continue; } // not on the screen
       plain ??= parseFloat(getComputedStyle(r.a).paddingBottom) || 0;
       for (const el of els) { const h = own.get(el) + TALL; tag(el, 'data-ccn-tall', h); heights.add(h); }
       tag(r.a, 'data-ccn-line', l.text); tag(r.a, 'data-ccn-mood', l.mood);
@@ -128,6 +151,8 @@
     for (const h of heights) lineCss += `[data-ccn-tall="${h}"]{box-sizing:border-box !important;height:${h}px !important;max-height:none !important}`;
     if (heights.size) lineCss += `a[data-ccn-line]{padding-bottom:${plain + TALL}px !important}`;
   }
+
+  const low = (top) => top.row.offsetHeight - (top.row.hasAttribute('data-ccn-tall') ? TALL : 0); // a row without a line; a master never has a heading
 
   // how much further in than a plain row the page itself draws this one: "words:link", in pixels
   const ins = new WeakMap();
@@ -145,7 +170,7 @@
     if (!look.isConnected) document.head.append(look, order);
     const all = rows(), here = ccn.current(), want = new Map();
     const tag = (el, k, v) => { if (!want.has(el)) want.set(el, {}); want.get(el)[k] = v; };
-    let n = 0, far = ''; lineCss = '';
+    let n = 0, far = '', heads = ''; lineCss = ''; unseen = false;
     for (const g of ccn.groups) {
       const top = all.get(g.master);
       let under = top ? ccn.ordered(g).slice(1).map((s) => all.get(s.id)).filter(Boolean) : [];
@@ -158,18 +183,31 @@
       if (first) for (const el of top.list.children) { if (el.querySelector(LINK)) break; tag(el, 'data-ccn-order', 'head'); }
       const open = !folded.has(g.id) || !!picking;
       tag(top.row, 'data-ccn-role', 'master'); if (first) tag(top.row, 'data-ccn-order', n++);
-      const shown = under.filter((r) => open || r.sid === here); // the open session is never folded away
+      // the parts of the group, while it is open: each hangs from the first of its sessions the page has
+      const inPart = (r) => (r && open && !picking && ccn.partOf(g, r.sid)) || null, headOf = (r) => { const p = inPart(r); return p && under.find((x) => inPart(x) === p) === r ? p : null; };
+      const kept = (r) => { const p = inPart(r); return r.sid === here || (p ? !folded.has('part-' + p.id) : open); }; // the open session is never folded away
+      const shut = (r) => !!headOf(r) && !kept(r); // its row is only the heading
+      const shown = under.filter((r) => kept(r) || shut(r));
       const forkOf = (r) => { const f = g.sessions.find((s) => s.id === r?.sid)?.fork; return f && f.of !== g.master && all.has(f.of) ? f.of : null; }; // one of the master is a thread like the others
-      const trunk = shown.findLastIndex((r) => !forkOf(r)); // the master's line ends there; what comes after hangs from that thread
+      const trunk = shown.findLastIndex((r) => (inPart(r) ? headOf(r) : !forkOf(r))); // the master's line ends there; what comes after hangs from that thread
       for (const r of under) {
         tag(r.row, 'data-ccn-role', 'thread'); if (!away) tag(r.row, 'data-ccn-order', n++);
         const i = shown.indexOf(r);
+        const p = inPart(r), head = headOf(r);
         if (forkOf(r)) { tag(r.row, 'data-ccn-fork', setIn(top, r)); if (forkOf(shown[i + 1]) === forkOf(r)) tag(r.row, 'data-ccn-more', ''); }
+        if (p) { tag(r.row, 'data-ccn-part', ''); if (!shut(r) && shown.some((x, j) => j > i && inPart(x) === p && !forkOf(x))) tag(r.row, forkOf(r) ? 'data-ccn-rest' : 'data-ccn-more', ''); }
+        if (head) {
+          const l = folded.has('part-' + p.id) ? gist(ccn.ordered(g).filter((s) => ccn.partOf(g, s.id) === p && s.id !== here)) : null, room = HEAD + (l ? TALL : 0);
+          const high = shut(r) ? 0 : low(top) + (told(g, r) ? TALL : 0);
+          tag(r.row, 'data-ccn-head', `${room}:${high}`); if (shut(r)) tag(r.row, 'data-ccn-shut', '');
+          heads += `[data-ccn-role=thread][data-ccn-head="${room}:${high}"]{--ccn-top:${room}px;box-sizing:content-box !important;padding-top:${room}px !important;height:${high}px !important;max-height:none !important}`;
+          part(r, g, p, l);
+        }
         if (!shown.includes(r)) tag(r.row, 'data-ccn-hidden', '');
         else if (i >= trunk) tag(r.row, 'data-ccn-last', '');
       }
-      lines(g, [top, ...shown], all, open, tag);
-      if (away) far += follows(g, top, shown, tag);
+      lines(g, [top, ...shown.filter((r) => !shut(r))], all, open, tag);
+      if (away) far += follows(g, top, shown, tag, (r) => { const p = headOf(r), h = p && want.get(r.row)['data-ccn-head'].split(':').map(Number); return h ? h[0] + h[1] : low(top) + (told(g, r) ? TALL : 0); });
       if (!picking) fold(top, g, open);
     }
     if (picking) for (const r of all.values()) {
@@ -180,12 +218,14 @@
     for (const el of document.querySelectorAll(TAGS.map((t) => `[${t}]`).join())) if (!want.has(el)) want.set(el, {});
     for (const [el, w] of want) for (const t of TAGS) set(el, t, w[t]);
     for (const b of document.querySelectorAll('.ccn-fold')) if (b.parentElement?.getAttribute('data-ccn-role') !== 'master') b.remove();
-    const css = '[data-ccn-order=head]{order:-10000}' + Array.from({ length: n }, (_, i) => `[data-ccn-order="${i}"]{order:${i - 9000}}`).join('') + lineCss + far;
+    for (const b of document.querySelectorAll('.ccn-part')) if (!b.parentElement?.hasAttribute('data-ccn-head')) b.remove();
+    const css = '[data-ccn-order=head]{order:-10000}' + Array.from({ length: n }, (_, i) => `[data-ccn-order="${i}"]{order:${i - 9000}}`).join('') + lineCss + heads + far;
     if (order.textContent !== css) order.textContent = css;
+    if (unseen && !again) { again = true; try { apply(); } finally { again = false; } return; }
     // did it fit? The next row may not start before the line ends
-    const told = [...all.values()].filter((r) => r.a.hasAttribute('data-ccn-line') && r.a.offsetHeight);
-    if (told.length) cramped = told.every((r) => r.row.offsetHeight >= own.get(r.row) + TALL - 1 && r.a.getBoundingClientRect().bottom <= r.row.getBoundingClientRect().bottom + 2) ? 0 : cramped + 1;
-    if (told.length && cramped) setTimeout(apply, 400); // the page may still be drawing: look again before giving up
+    const lined = [...all.values()].filter((r) => r.a.hasAttribute('data-ccn-line') && r.a.offsetHeight);
+    if (lined.length) cramped = lined.every((r) => r.row.offsetHeight >= own.get(r.row) + TALL - 1 && r.a.getBoundingClientRect().bottom <= r.row.getBoundingClientRect().bottom + 2) ? 0 : cramped + 1;
+    if (lined.length && cramped) setTimeout(apply, 400); // the page may still be drawing: look again before giving up
     heading(all);
     names(all);
     bar();
@@ -193,14 +233,14 @@
 
   // room is made below the master, and the threads are placed in it from wherever the page has them
   const FAR = CSS.supports('position-anchor', '--a');
-  function follows(g, top, shown, tag) {
+  const told = (g, r) => !picking && cramped <= 3 && !!ccn.line(g.sessions.find((s) => s.id === r.sid) || {}); // it has a line under its name
+  function follows(g, top, shown, tag, high) {
     let box = top.row.parentElement;
     while (box.parentElement && (getComputedStyle(box).display === 'contents' || !shown.every((r) => box.contains(r.row)))) box = box.parentElement;
     if (box.hasAttribute('data-ccn-box') || getComputedStyle(box).position === 'static') tag(box, 'data-ccn-box', '');
     const id = CSS.escape(g.id), gap = parseFloat(getComputedStyle(top.list).rowGap) || 0;
     // a row with a line is taller; the heights are worked out, because the lines of this drawing are not on the page yet
-    const low = top.row.offsetHeight - (top.row.hasAttribute('data-ccn-tall') ? TALL : 0), high = (r) => low + (!picking && cramped <= 3 && ccn.line(g.sessions.find((s) => s.id === r.sid) || {}) ? TALL : 0) + gap;
-    const from = []; let room = 0; for (const r of shown) { from.push(room); room += high(r); }
+    const from = []; let room = 0; for (const r of shown) { from.push(room); room += high(r) + gap; }
     tag(top.row, 'data-ccn-anchor', g.id);
     let css = `[data-ccn-anchor="${id}"]{anchor-name:--ccn-${id};margin-bottom:${room}px !important}`;
     shown.forEach((r, i) => {
@@ -211,21 +251,29 @@
     return css;
   }
 
-  function fold(top, g, open) {
-    let b = top.row.querySelector(':scope > .ccn-fold');
+  function folds(row, cls, id, open, n, name) {
+    let b = row.querySelector(':scope > .' + cls);
     if (!b) {
-      b = document.createElement('button'); b.type = 'button'; b.className = 'ccn-fold'; b.append(svg('M4 6l4 4 4-4'));
+      b = document.createElement('button'); b.type = 'button'; b.className = cls; b.append(svg('M4 6l4 4 4-4'));
       for (const t of ['pointerdown', 'mousedown', 'keydown']) b.addEventListener(t, (e) => e.stopPropagation());
       b.addEventListener('click', (e) => {
         e.stopPropagation(); e.preventDefault();
-        const id = b.dataset.group; if (folded.has(id)) folded.delete(id); else folded.add(id);
+        const id = b.dataset.folds; if (folded.has(id)) folded.delete(id); else folded.add(id);
         apply(); chrome.storage.local.set({ folded: [...folded] });
       });
-      top.row.append(b);
+      row.append(b);
     }
-    set(b, 'data-group', g.id); set(b, 'aria-expanded', open);
-    const label = g.sessions.length > 2 ? T(open ? 'Hide the {0} threads of {1}' : 'Show the {0} threads of {1}', g.sessions.length - 1, titleOf(top.a)) : T(open ? 'Hide the 1 thread of {1}' : 'Show the 1 thread of {1}', 1, titleOf(top.a));
-    set(b, 'aria-label', label);
+    set(b, 'data-folds', id); set(b, 'aria-expanded', open);
+    set(b, 'aria-label', n > 1 ? T(open ? 'Hide the {0} threads of {1}' : 'Show the {0} threads of {1}', n, name) : T(open ? 'Hide the 1 thread of {1}' : 'Show the 1 thread of {1}', 1, name));
+    return b;
+  }
+  const fold = (top, g, open) => folds(top.row, 'ccn-fold', g.id, open, g.sessions.length - 1, titleOf(top.a));
+  // the heading of a part, with what its folded sessions have for the person
+  function part(r, g, p, l) {
+    const b = folds(r.row, 'ccn-part', 'part-' + p.id, !folded.has('part-' + p.id), ccn.ordered(g).filter((s) => ccn.partOf(g, s.id) === p).length, p.name);
+    if (!b.querySelector('b')) b.append(document.createElement('b'), document.createElement('i'));
+    for (const [el, t] of [[b.querySelector('b'), p.name], [b.querySelector('i'), l?.text || '']]) if (el.textContent !== t) el.textContent = t;
+    set(b, 'data-told', l ? '' : null); set(b.querySelector('i'), 'data-mood', l?.mood);
   }
 
   // our button beside the list heading's own one ("Group and sort"): a copy of that button with our icon in it, so it looks,
@@ -374,8 +422,8 @@
   const unhint = () => { clearTimeout(wait); over = null; if (hint.firstChild) hint.innerHTML = ''; };
   function tell(row, on) {
     const side = sidebar(); if (!side || !row.isConnected) return;
-    const st = status(row), all = rows(), g = on === 'fold' && ccn.groups.find((x) => x.id === row.querySelector('.ccn-fold')?.dataset.group);
-    const html = g ? `<div>${ccn.esc(row.querySelector('.ccn-fold').getAttribute('aria-label'))}</div>` + (folded.has(g.id) ? ccn.ordered(g).slice(1).map((s) => { const r = all.get(s.id), w = r && status(r.row).word; return `<div>${ccn.esc(r ? titleOf(r.a) : s.name)}${w ? ` <span class="dim">${ccn.esc(w)}</span>` : ''}</div>`; }).join('') : '')
+    const st = status(row), all = rows(), b = on === 'fold' && row.querySelector(':scope > :is(.ccn-fold,.ccn-part)'), g = b && ccn.groups.find((x) => x.id === b.dataset.folds || x.parts?.some((p) => 'part-' + p.id === b.dataset.folds));
+    const html = g ? `<div>${ccn.esc(b.getAttribute('aria-label'))}</div>` + (folded.has(b.dataset.folds) ? ccn.ordered(g).slice(1).filter((s) => b.dataset.folds === g.id || 'part-' + ccn.partOf(g, s.id)?.id === b.dataset.folds).map((s) => { const r = all.get(s.id), w = r && status(r.row).word; return `<div>${ccn.esc(r ? titleOf(r.a) : s.name)}${w ? ` <span class="dim">${ccn.esc(w)}</span>` : ''}</div>`; }).join('') : '')
       : on === 'fold' || !st.word ? '' : `<b>${ccn.esc(st.word)}</b>${MEANS[st.word] ? `<div>${T(MEANS[st.word])}</div>` : ''}${st.where ? `<div class="dim">${ccn.esc(st.where)}</div>` : ''}`;
     if (!html) return;
     paint(side); hint.innerHTML = `<div class="tip" role="tooltip">${html}</div>`;
@@ -387,7 +435,7 @@
   addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') return;
     const row = !picking && !e.buttons && watched?.contains(e.target) && e.target.closest(page.row);
-    const on = !row || !row.querySelector(LINK) ? '' : e.target.closest('.ccn-fold') ? 'fold' : e.clientX > row.getBoundingClientRect().right - 36 ? 'end' : '';
+    const on = !row || !row.querySelector(LINK) ? '' : e.target.closest('.ccn-fold,.ccn-part') ? 'fold' : e.clientX > row.getBoundingClientRect().right - 36 ? 'end' : '';
     if (!on || row.querySelector(page.menuOpen)) { if (over) unhint(); return; }
     if (over?.row === row && over.on === on) return;
     const soon = !!hint.firstChild; unhint(); over = { row, on };
