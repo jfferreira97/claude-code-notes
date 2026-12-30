@@ -83,7 +83,7 @@ The words are the note's own, or, for work without a note, the summary claude.ai
 
 - When the session has changed something (files, commands) and has then been left alone for 8 minutes, the whole sheet is written again: what is done or no longer true comes out. Never in the middle of the work, and not for plain questions.
 - `/clear` first puts into it what it does not have yet, also what was only said in the conversation. This takes a few seconds. If it fails, nothing is cleared and you are told why; a second `/clear` goes through.
-- A long conversation (150,000 tokens) with nothing to do for 20 minutes is compacted, and goes on from a summary and the sheet.
+- A long conversation (150,000 tokens) with nothing to do for 20 minutes is compacted, and goes on from a summary and the sheet. Start the session with `SESSION_NOTES_COMPACT=off` in its environment to keep it whole.
 
 Each time costs one request that reads the conversation, from the cache as a rule, and adds nothing to it. A session outside a group and without a sheet is left alone.
 

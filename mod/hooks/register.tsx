@@ -231,6 +231,7 @@ function kept($: EngineInterface, why: string) {
 // when it will be compacted if nobody uses it
 async function dueAt($: EngineInterface, tokens: number): Promise<number | undefined> {
   if (tidying || !workedAt || tokens < HEAVY) return undefined
+  if ((await $.env.get('SESSION_NOTES_COMPACT')) === 'off') return undefined // the person wants this conversation kept whole
   const s = await sheet($)
   return s.at && s.of === (await sessionId($)) ? Math.max(workedAt + IDLE_MS, tidyFrom + 5 * 60_000) : undefined
 }
