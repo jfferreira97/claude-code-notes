@@ -99,6 +99,13 @@ require('./harness.cjs')(async ({ ctx, ok, raw, as, SID, SERVER }) => {
   }
   await act('close', own, async (p, l) => { await l.locator('.acts .x').click(); const y = l.locator('.yes'); if (await y.count()) await y.click(); }, (n) => !n);
   for (const p of [ext, app]) { await p.locator('#claude-code-notes .add textarea').click(); await p.keyboard.type('a new one'); await p.keyboard.press('Enter'); await nap(500); }
+  // the button does what Enter does: kept, and sent to nobody
+  for (const p of [ext, app]) {
+    const q = `kept for later ${p === app ? 'on the phone' : 'here'}`, box = p.locator('#claude-code-notes .add textarea'), b = p.locator('#claude-code-notes .store'); await box.click(); await p.keyboard.type(q); await b.click(); await nap(500);
+    const n = (await as(SID)('/notes')).filter((x) => x.text === q);
+    ok(n.length === 1 && !n[0].sent && await box.inputValue() === '' && await box.evaluate((e) => e.getRootNode().activeElement === e), `${p === app ? 'app' : 'extension'}: Save keeps a note, once, without sending it, and the next can be written`);
+    await b.click(); await nap(200); ok((await as(SID)('/notes')).filter((x) => !x.text.trim()).length === 0, 'and with nothing written it saves nothing');
+  }
   await until(async () => (await all()).filter((n) => n.text === 'a new one').length === 2); const made = (await all()).filter((n) => n.text === 'a new one').map(bare); ok(made.length === 2 && made[0] === made[1], 'write a new one');
   const one = await own(); await Promise.all([ext, app].map((p) => li(p, one).waitFor())); for (const p of [ext, app]) await li(p, one).locator('.acts .go').click(); await alike('the menu to send a note', MENU);
   if (shots) { await app.keyboard.press('Escape'); await ext.locator('.dframe-sidebar').screenshot({ path: path.join(shots, 'same-extension.png') }); await app.screenshot({ path: path.join(shots, 'same-app.png') }); }

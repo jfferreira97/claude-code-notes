@@ -88,6 +88,7 @@
     .lang{font-size:11px;color:var(--ph);padding:3px 5px;border-radius:6px}.lang:hover{background:var(--hover);color:var(--fg)}
     .mic.on{color:var(--bad);animation:rec 1.2s infinite}@keyframes rec{50%{opacity:.4}}
     .add .go.ready{background:var(--solid);color:var(--page)}
+    .store{flex:none;margin-right:4px;padding:3px 8px;border-radius:7px;font-size:12px;color:var(--ph)}.store.ready{color:var(--fg)}.store:hover{background:var(--hover)}
     .hint{font-size:11px;color:var(--ph);padding:0 6px}
     .undo{flex:none;display:flex;align-items:center;gap:8px;margin:4px 8px 0;padding:3px 4px 3px 10px;border-radius:8px;background:var(--hover);font-size:12px}.undo span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .empty,.err{padding:2px 14px 6px;color:var(--ph)}.err{color:var(--bad)}.dock .empty,.dock .err{padding-left:10px}
@@ -408,7 +409,7 @@
       ${count ? `<ul>${shown().map(noteHtml).join('')}</ul>` : (err ? '' : `<div class="empty">${T(loaded ? 'No notes yet.' : 'Loading…')}</div>`)}
       ${[...closing.values()].map((c) => `<div class="undo" data-id="${c.note.id}"><span>${T('Closed: {0}', esc(c.note.text.slice(0, 60)))}</span><button>${T('Undo')}</button></div>`).join('')}
       <div class="add"><div class="grip" title="${T('Drag to make room')}"></div><div class="field"><textarea rows="1" placeholder="${T('Add a note')}" title="${T('Enter saves, Shift+Enter makes a new line')}" maxlength="${MAX}"></textarea>
-        <div class="row"><button class="ib mic${rec ? ' on' : ''}" title="${T(rec ? 'Listening… click to stop' : 'Dictate')}" aria-label="${T('Dictate')}">${MIC}</button><button class="lang" title="${T('Dictation language')}">${micLang.slice(0, 2).toUpperCase()}</button><span class="sp"></span>${bag.draft.length > MAX - 300 ? `<span class="hint">${bag.draft.length}/${MAX}</span>` : ''}<button class="ib go${bag.draft.trim() ? ' ready' : ''}" title="${T('Send to a session')}" aria-label="${T('Send what is written to a session')}">${PLANE}</button></div></div></div>`}
+        <div class="row"><button class="ib mic${rec ? ' on' : ''}" title="${T(rec ? 'Listening… click to stop' : 'Dictate')}" aria-label="${T('Dictate')}">${MIC}</button><button class="lang" title="${T('Dictation language')}">${micLang.slice(0, 2).toUpperCase()}</button><span class="sp"></span>${bag.draft.length > MAX - 300 ? `<span class="hint">${bag.draft.length}/${MAX}</span>` : ''}<button class="store${bag.draft.trim() ? ' ready' : ''}" title="${T('Keep it for later: nobody works on it until you send it')}">${T('Save')}</button><button class="ib go${bag.draft.trim() ? ' ready' : ''}" title="${T('Send to a session')}" aria-label="${T('Send what is written to a session')}">${PLANE}</button></div></div></div>`}
       ${(dock ? (shut ? [] : ['t']) : ['l', 'r', 't', 'b', 'tl', 'tr', 'bl', 'br']).map((d) => `<div class="rz ${d}" data-d="${d}"></div>`).join('')}</div>`;
     // nothing changed since the last poll: leave the card alone (a redraw would throw away the list's scroll position)
     if (html === lastHtml && (held || !partly) && wrap.firstChild?.classList?.contains('card')) return;
@@ -527,8 +528,8 @@
       u.querySelector('button').onclick = () => { const c = closing.get(u.dataset.id); if (c) { clearTimeout(c.timer); closing.delete(u.dataset.id); } draw(); };
     });
     if (held && !note) return; // the box for a new note was left as it is
-    const input = card.querySelector('.add textarea'), goNew = card.querySelector('.add .go');
-    const fit = () => { input.style.height = 'auto'; input.style.height = Math.max(draftH, Math.min(input.scrollHeight, innerHeight * 0.5)) + 'px'; goNew.classList.toggle('ready', !!input.value.trim()); };
+    const input = card.querySelector('.add textarea'), goNew = card.querySelector('.add .go'), store = card.querySelector('.store');
+    const fit = () => { input.style.height = 'auto'; input.style.height = Math.max(draftH, Math.min(input.scrollHeight, innerHeight * 0.5)) + 'px'; for (const b of [goNew, store]) b.classList.toggle('ready', !!input.value.trim()); };
     input.value = bag.draft; fit();
     if (sel && !note) { input.focus(); input.setSelectionRange(sel[0], sel[1]); }
     input.onfocus = () => { typing = true; };
@@ -551,10 +552,15 @@
     };
     // every key stays in the box: claude.ai's own shortcuts would otherwise move the focus to its prompt
     input.onkeypress = input.onkeyup = (e) => { e.stopPropagation(); draftSel = [input.selectionStart, input.selectionEnd]; };
-    input.onkeydown = async (e) => {
+    input.onkeydown = (e) => {
       e.stopPropagation();
       if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
-      e.preventDefault();
+      e.preventDefault(); save();
+    };
+    store.onmousedown = (e) => e.preventDefault(); // the cursor, and a phone's keyboard, stay as they are
+    store.onclick = () => { if (input.value.trim()) save(); else input.focus(); };
+    // written down for later: it goes to no session
+    const save = async () => {
       if (rec) { rec.onresult = null; rec.stop(); }
       const t = input.value.trim(); if (!t) return;
       my.going.push(t); my.draft = ''; input.value = ''; fit(); keep(my); // the box is free for the next one; the text is let go of only when it is saved

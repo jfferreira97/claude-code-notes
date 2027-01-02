@@ -80,8 +80,8 @@
     .ib{position:relative}.ib::after{content:"";position:absolute;inset:-7px -1px}.head{height:40px}
     li[data-id^="ask-"] :is(.nid,.acts .go){display:none} /* asked in the conversation: it can be answered or closed, not sent on */
     /* the same look, with more room around it for a finger */
-    .nid,.bs button,.lnk,.to-s,.ask button,.undo button{position:relative}:is(.nid,.bs button,.lnk,.to-s,.ask button,.undo button)::before{content:"";position:absolute;inset:-5px -8px -8px}
-    .bs button::before{inset:-6px -3px}.lnk::before{inset:-7px}.ask button::before{inset:-8px -1px}.undo button::before{inset:-6px -4px}
+    .nid,.bs button,.lnk,.to-s,.ask button,.undo button,.store{position:relative}:is(.nid,.bs button,.lnk,.to-s,.ask button,.undo button,.store)::before{content:"";position:absolute;inset:-5px -8px -8px}
+    .bs button::before{inset:-6px -3px}.lnk::before{inset:-7px}.ask button::before{inset:-8px -1px}.undo button::before{inset:-6px -4px}.store::before{inset:-8px -3px}
     li{touch-action:pan-y;-webkit-touch-callout:none;-webkit-user-select:none}
     .txt[contenteditable],.sent .say,.pt .q,.nid,textarea{-webkit-user-select:text}`;
   const dress = () => {

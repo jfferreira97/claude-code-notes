@@ -32,6 +32,8 @@ Sticky notes on your Claude Code sessions on claude.ai, and groups of sessions t
 
 **Shared notes.** The sessions of a group show the same notes, in this order: what needs your answer, what is done, what is under way, and the ones nobody has yet. Each says which session has it; click that name to open its conversation.
 
+**Write one down for later.** Enter, or *Save* beside the paper plane: nobody works on it until you send it.
+
 **Send a note.** The paper plane, on a note or beside the text box, lists the sessions of the group. A filled dot means the session is online; one that is offline gets the note when it is back.
 
 **The colour says whose turn it is.** Amber is the only one that needs you.
